@@ -21,6 +21,5 @@ frontend-designまたはandroid-ui-checkの画像・操作結果・引き算のb
 
 出力は確認結果と、失敗/未確認の根拠・戻し先。担当が同じ依頼内で直す。
 戻し先は、設計がdesign-context、Webの実装と実測がfrontend-design、Androidがandroid-ui/android-ui-checkである。
-この結果を [change-review](../change-review/SKILL.md) へ一緒に渡す。
-Jevへは関連する設計本文と実際の観測結果を含め、pathや「確認済み」の要約だけを渡さない。
+この結果を [change-review](../change-review/SKILL.md) の照合へ一緒に渡す。
 独立したUI承認、署名、全件への別担当レビューを追加しない。
