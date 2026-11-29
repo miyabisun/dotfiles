@@ -47,7 +47,7 @@ MCP video-desk の道具で列を待たせ、再開する。video-deskに動画�
    失敗して終わるとき、始めずにやめるときも呼ぶ。忘れても期限で外れるが、それまでvideo-deskは止まったままになる。
 
 答えは `held`・`holds`（各 `by`・`reason`・`since_unix`・`until_unix`）・`making`・`queued`・`idle` で、仕事を名指ししない。
-`queue_resume` が解くのはその `by` の待たせだけで、ほかの者の待たせは残る。全部を解くのは画面の「再開」で、userの操作である。
+`queue_resume` が解くのはその `by` の待たせだけで、ほかの者の待たせは残る。userの号令で画面の停止（`by: "画面"`）を含めて停止・再開するときや、GPU切り替えを伴わない保守で待機列を止めるときは [video-desk-queue](../video-desk-queue/SKILL.md) を使う。
 断られた呼び出し（空の `by`、範囲の外の `minutes` など）は道具のerrorで理由を返し、何も変えない。
 
 ## 手順
