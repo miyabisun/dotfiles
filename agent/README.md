@@ -143,8 +143,10 @@ task-workの入口は[task-work](common/skills/task-work/SKILL.md)にある。
 ### 扱わない物
 
 権限（`permissions`・`toolPermission`）、hook（`~/.gemini/config/hooks.json`）、Herdrへの状態報告
-（`herdr integration install antigravity-cli`）、agent-talkは配らない。
+（`herdr integration install antigravity-cli`）は配らない。
 そのため `~/.gemini/antigravity-cli/settings.json` のtemplateも無い。
+agent-talkの手紙はHerdrの `agent.prompt` でagyへ届き、返答はHerdrが保持する端末の出力で読まれるため、
+agy側に配る物は共通の [agent-talk skill](common/skills/agent-talk/SKILL.md) だけで足りる。
 権限が要る確認は、その回だけの `agy --settings '<JSON>'` で渡す。
 
 Claude Codeの code-review・rust-analyzer-lsp・typescript-lsp に当たるpluginは、agyの公式marketplace
@@ -162,10 +164,11 @@ agent の完了イベントは `~/.local/bin/emit-turn-end.sh` を呼ぶ。`MOCA
 完了に `notify` を使う。その通知 wrapper は subagent の rollout thread を
 識別し、自動承認の reviewer を含めて、その完了通知を抑止する。
 
-agent-talk は、人間がブラウザから Herdr 内の Codex / Claude Code に
-メッセージを送る HTTP daemon である。返答は同じ CLI セッションの履歴から読む。
-対象・作業先・状態は Herdr から取得する。Grok の通知 hook の配布は、
-agent-talk の入力・履歴 adapter の対応を意味しない。
+agent-talk は、人間がブラウザから Herdr 内の pane へメッセージ・キー・文字を送る
+HTTP daemon である。Herdr が agent と認識する CLI なら種類を問わず送れる。返答は、
+Codex・Claude Code では Herdr に報告された CLI の会話履歴から、それ以外（agy・Grok など）では
+Herdr が保持する端末の出力から読む。対象・作業先・状態は Herdr から取得し、pane と agent の
+起動・終了・名前の変更も Herdr の API で行う。
 
 `bin/install` は Herdr が生成する Codex / Claude Code の状態報告 script を配布する。
 配置先は `~/.local/bin/herdr-<runtime>-agent-state.sh`。各 runtime の hook から呼ぶ。
