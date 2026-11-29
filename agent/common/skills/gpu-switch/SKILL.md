@@ -1,13 +1,18 @@
 ---
 name: gpu-switch
 description: >-
-  agent-hubのGPU（RTX 5060 Ti 1枚）を使う仕事の前にvideo-deskの列を待たせて持ち主を切り替え、
-  終わったら返して列を再開する。ComfyUIの動画・画像（H3-Image）を生成するとき、three-liveを書き出すとき、
-  「GPUを切り替えて」「GPUは空いている？」「ComfyUIが動いていない」と言われたときに使う。
-  GPUを使わない仕事と、video-deskに動画・絵を頼む仕事には使わない。
+  単一GPU構成でgpu-switch（:5017）が稼働している環境向けにGPUの持ち主を切り替える手順。
+  現在のagent-hub（2026-11-29〜）はRTX 5060 Ti（ComfyUI/video-desk常駐）とRTX 3060（three-live専有）の2枚構成で
+  gpu-switchは退役・無効化済み。agent-hubのthree-live書き出しや通常のComfyUI利用では使わない。
+  video-deskの待機列を止めたいときはvideo-desk-queueを使う。
 ---
 
 # gpu-switch
+
+> **現在の agent-hub（2026-11-29〜）**: RTX 5060 Ti（ComfyUI 常駐・`video-desk` 直接接続）と RTX 3060（`three-live` を `THREE_LIVE_GPU=10de:2544` で固定）の 2 枚構成へ移行し、`gpu-switch` は停止・無効化済み。
+> - `three-live` の書き出しでは `gpu-switch` も `video-desk` の `queue_hold` も不要。
+> - RTX 5060 Ti 上の ComfyUI を API で直接叩く検証・保守の前後だけ [video-desk-queue](../video-desk-queue/SKILL.md) で待機列を待たせて再開する。
+> - 以下は単一 GPU 構成へ戻した時や他環境で `gpu-switch` を再有効化した場合のリファレンス。
 
 agent-hubのGPUは1枚で、three-live・動画・画像は同じVRAMを食う。同居させない（2026-11-24 user）。
 重ねても失敗せず、互いに約2倍遅くなり、メモリが尽きかける。

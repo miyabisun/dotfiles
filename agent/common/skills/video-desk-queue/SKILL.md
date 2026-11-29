@@ -3,9 +3,9 @@ name: video-desk-queue
 description: >-
   agent-hubのvideo-desk（:5018）の動画・静止画生成の待機列を停止・再開・確認する。
   userから「video-deskを止めて」「動画生成を一時停止して」「video-deskを再開して」「待機列は？」と
-  号令されたとき、またはモデル更新・設定変更・機能検証・メンテナンスなどの前後に
+  号令されたとき、またはモデル更新・設定変更・ComfyUIの直接検証・メンテナンスなどの前後に
   agent自身の判断で待機列を一時停止・再開するときに使う。
-  GPUの持ち主切り替え（ComfyUIとthree-liveの切替）はgpu-switchを使う。
+  three-liveの書き出しは別GPU（RTX 3060）で動くため待機列を止める必要はない。
 ---
 
 # video-desk-queue
@@ -23,7 +23,7 @@ API の正は `miyabi-sunny-side/video-desk` の README（`Holding the queue`・
 | `queue_hold` | `by`（40字まで）、`reason`（120字まで）、`minutes`（1〜240、既定 30）、`wait_seconds`（任意、最大 600） | 待機列を止め、必要なら `idle: true` まで待つ |
 | `queue_resume` | `by` | 指定した `by` の待たせだけを解除する |
 
-- 待機列を止めても、**実行中の 1 本は最後まで作られ**、その後に GPU を返して `idle: true` になる。注文の受付と LLM によるプロンプト作成は止まらない。
+- 待機列を止めても、**実行中の 1 本は最後まで作られ**、その後に `idle: true` になる。注文の受付と LLM によるプロンプト作成は止まらない。
 - 応答には件数だけが含まれ、ジョブの内容・ラベル名・R18 情報は含まれない。
 - `video-desk` の通常更新・再起動自体は進行中テイクを再接続して継続できるため、再起動だけのために止める必要はない。モデル入替・`desk.yaml` の切替確認・ComfyUI 直接テスト・GPU を空けたい保守作業の前後で使う。
 
