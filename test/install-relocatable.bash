@@ -96,6 +96,7 @@ managed_links="
 .claude/rules/GLOBAL.md agent/common/rules/GLOBAL.md
 .config/herdr/config.toml config/herdr/config.toml
 .local/bin/herdr-swap config/herdr/bin/herdr-swap
+.codex/ergo.config.toml agent/codex/ergo.config.toml
 .codex/hooks.json agent/codex/hooks.json
 .codex/hooks agent/codex/hooks
 .codex/agents agent/codex/agents

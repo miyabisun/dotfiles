@@ -58,6 +58,15 @@ _claudex() {
 sol()  { _claudex gpt-5.6-sol  "$@"; }
 luna() { _claudex gpt-5.6-luna "$@"; }
 
+# Codex CLI + Amazon Ergo-1.0 on Amazon Bedrock (profile: ~/.codex/ergo.config.toml).
+ergo() {
+  if [[ -z "${AWS_BEARER_TOKEN_BEDROCK:-}" ]]; then
+    echo "ergo: AWS_BEARER_TOKEN_BEDROCK is not set (run: bw-secret save AWS_BEARER_TOKEN_BEDROCK <key>)" >&2
+    return 1
+  fi
+  codex -p ergo "$@"
+}
+
 # tmux attach (outside) / switch (inside): pick a session with fzf, or pass a name
 a() {
   command -v tmux > /dev/null 2>&1 || { echo "tmux not found" >&2; return 1; }

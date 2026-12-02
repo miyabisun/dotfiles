@@ -89,6 +89,7 @@ link "config/herdr/bin/herdr-swap" "$HOME/.local/bin"
 mkdir -p "$HOME/.codex"
 local_config "$HOME/.codex/config.toml" "$(pwd)/agent/codex/config.toml"
 
+link "agent/codex/ergo.config.toml" "$HOME/.codex"
 link "agent/codex/hooks.json" "$HOME/.codex"
 # hooks.json は ~/.codex/hooks/ の安定リンク経由で script を参照する
 link "agent/codex/hooks" "$HOME/.codex"

@@ -19,7 +19,8 @@ agent/
 ├── codex/           # Codex CLI only
 │   ├── agents/      # Codex subagent TOML role adapters
 │   ├── hooks/ + hooks.json
-│   └── config.toml
+│   ├── config.toml
+│   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
 ├── grok/            # Grok CLI only
 │   ├── hooks/       # lifecycle + guards (JSON + shell adapters)
 │   └── config.toml  # portable template → seed ~/.grok/config.toml
@@ -37,7 +38,7 @@ agent/
 | `~/.claude/agents`, `~/.grok/agents` | `agent/common/agents` |
 | `~/.claude/designs`, `~/.grok/designs` | `agent/common/designs` |
 | `~/.claude/hooks` | `agent/claude/hooks` |
-| `~/.codex/agents`, `~/.codex/hooks`, `~/.codex/hooks.json` | `agent/codex/*` |
+| `~/.codex/agents`, `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json` | `agent/codex/*` |
 | `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.claude/rules/GLOBAL.md` | `agent/common/rules/GLOBAL.md` |
 | `~/.grok/hooks` | `agent/grok/hooks` |
 | `~/.gemini/config/rules`, `~/.gemini/config/agents` | `agent/antigravity/*` |

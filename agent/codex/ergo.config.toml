@@ -1,0 +1,11 @@
+# Amazon Ergo-1.0 on Amazon Bedrock (Global cross-Region inference via Tokyo).
+# Launch with `codex -p ergo` or the `ergo` zsh function; requires
+# AWS_BEARER_TOKEN_BEDROCK in the environment.
+model = "global.amazon.ergo-1.0"
+model_provider = "amazon-bedrock-runtime"
+model_reasoning_effort = "medium"
+web_search = "disabled"
+model_context_window = 1048568
+
+[model_providers.amazon-bedrock-runtime.aws]
+region = "ap-northeast-1"
