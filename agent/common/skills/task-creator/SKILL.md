@@ -29,5 +29,5 @@ description: >-
 - ツールは `task_create` / `task_update` / `task_append` / `task_move` を使う。
 - 作成だけなら `status: "draft"`、実行の合意があれば最初から `status: "ready"` で 1 回で登録する。
 - 関連リポジトリは `project`（例: `sunny-side/home-server`）、前提タスクは `depends_on`（配列）、実行先や補足（`homeserver`, `game`, `release:minor` 等）は `tags` に付ける。
-- 人が手を動かす作業（物理操作・外部画面の設定・目視確認）はタスクにせず [todo](../todo/SKILL.md) へ登録する。
+- 人が手を動かす作業はタスクにしない。次の作業へ進むために必須の人手作業や本人の明示依頼だけを [todo](../todo/SKILL.md) へ軽く 1 行で登録し、任意設定や細かい目視確認は会話で伝えるだけに留める。
 - 登録後は ID・タイトル・status だけを短く返す。登録前に別モデルレビューや追加の承認工程は挟まない。
