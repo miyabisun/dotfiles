@@ -1,0 +1,8 @@
+{
+  "headless": true,
+  "isolated": true,
+  "performanceCrux": false,
+  "usageStatistics": false,
+  "redactNetworkHeaders": true,
+  "idleTimeout": "15m"
+}

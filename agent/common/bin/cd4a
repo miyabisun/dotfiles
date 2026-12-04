@@ -1,0 +1,173 @@
+#!/usr/bin/env bash
+# Thin wrapper around the `chrome-devtools` CLI (chrome-devtools-mcp):
+# - Disables Google usage statistics and update checks by default.
+# - On headless machines without system Chrome, locates the newest cached
+#   Chrome for Testing binary and ensures the daemon is started with it.
+set -euo pipefail
+
+export CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS="${CHROME_DEVTOOLS_MCP_NO_USAGE_STATISTICS:-1}"
+export CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS="${CHROME_DEVTOOLS_MCP_NO_UPDATE_CHECKS:-1}"
+
+default_system_chrome_paths() {
+  printf '%s' \
+    '/opt/google/chrome/chrome:/usr/bin/google-chrome-stable:/usr/bin/google-chrome:/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'
+}
+
+has_system_chrome() {
+  local paths="${CD4A_SYSTEM_CHROME_PATHS-$(default_system_chrome_paths)}"
+  local p
+  [ -n "$paths" ] || return 1
+  local IFS=':'
+  for p in $paths; do
+    if [ -n "$p" ] && [ -x "$p" ]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+find_cached_chrome() {
+  local cache_root="$HOME/.cache/chrome-for-testing"
+  [ -d "$cache_root" ] || return 1
+
+  local versions version candidate
+  # Sort dot-separated version directories descending without GNU sort -V.
+  versions="$(
+    find "$cache_root" -mindepth 1 -maxdepth 1 -type d -exec basename {} \; \
+      | LC_ALL=C sort -t. -k1,1nr -k2,2nr -k3,3nr -k4,4nr
+  )"
+  while IFS= read -r version; do
+    [ -n "$version" ] || continue
+    for candidate in \
+      "$cache_root/$version/chrome-linux64/chrome" \
+      "$cache_root/$version/chrome-mac-arm64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+      "$cache_root/$version/chrome-mac-x64/Google Chrome for Testing.app/Contents/MacOS/Google Chrome for Testing" \
+      "$cache_root/$version/chrome-headless-shell-linux64/chrome-headless-shell" \
+      "$cache_root/$version/chrome-headless-shell-mac-arm64/chrome-headless-shell" \
+      "$cache_root/$version/chrome-headless-shell-mac-x64/chrome-headless-shell"; do
+      if [ -x "$candidate" ]; then
+        printf '%s\n' "$candidate"
+        return 0
+      fi
+    done
+  done <<<"$versions"
+  return 1
+}
+
+resolve_executable_path() {
+  if [ -n "${CD4A_EXECUTABLE_PATH:-}" ]; then
+    printf '%s\n' "$CD4A_EXECUTABLE_PATH"
+    return 0
+  fi
+  if has_system_chrome; then
+    return 1
+  fi
+  find_cached_chrome
+}
+
+has_explicit_browser_target() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -e|--executablePath|--executable-path|--executablePath=*|--executable-path=*|\
+      -u|--browserUrl|--browser-url|--browserUrl=*|--browser-url=*|\
+      -w|--wsEndpoint|--ws-endpoint|--wsEndpoint=*|--ws-endpoint=*|\
+      --autoConnect|--auto-connect|--autoConnect=*|--auto-connect=*|\
+      --channel|--channel=*)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+has_help_or_version_flag() {
+  local arg
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help|-v|--version)
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+extract_session_id() {
+  local prev="" arg
+  for arg in "$@"; do
+    if [ -n "$prev" ]; then
+      printf '%s\n' "$arg"
+      return 0
+    fi
+    case "$arg" in
+      --sessionId|--session-id)
+        prev="$arg"
+        ;;
+      --sessionId=*)
+        printf '%s\n' "${arg#--sessionId=}"
+        return 0
+        ;;
+      --session-id=*)
+        printf '%s\n' "${arg#--session-id=}"
+        return 0
+        ;;
+    esac
+  done
+  return 1
+}
+
+run_devtools() {
+  if command -v chrome-devtools >/dev/null 2>&1; then
+    chrome-devtools "$@"
+  elif command -v npx >/dev/null 2>&1; then
+    npx -y -p chrome-devtools-mcp@latest chrome-devtools "$@"
+  else
+    echo "cd4a: neither chrome-devtools nor npx was found in PATH. Run bin/install-apps to install chrome-devtools-mcp." >&2
+    return 127
+  fi
+}
+
+main() {
+  if [ "$#" -eq 0 ] || has_help_or_version_flag "$@"; then
+    run_devtools "$@"
+    return $?
+  fi
+
+  local subcmd="$1"
+  case "$subcmd" in
+    status|stop)
+      run_devtools "$@"
+      return $?
+      ;;
+    start)
+      if ! has_explicit_browser_target "$@"; then
+        local exe=""
+        if exe="$(resolve_executable_path)"; then
+          run_devtools "$@" --executablePath "$exe"
+          return $?
+        fi
+      fi
+      run_devtools "$@"
+      return $?
+      ;;
+  esac
+
+  local exe=""
+  if exe="$(resolve_executable_path)"; then
+    local -a sid_args=()
+    local sid=""
+    if sid="$(extract_session_id "$@")"; then
+      sid_args=(--sessionId "$sid")
+    fi
+    local status_out=""
+    status_out="$(run_devtools status "${sid_args[@]}" 2>/dev/null || true)"
+    if printf '%s\n' "$status_out" | grep -Fq "daemon is not running."; then
+      run_devtools start "${sid_args[@]}" --executablePath "$exe" >/dev/null
+    fi
+  fi
+
+  run_devtools "$@"
+}
+
+main "$@"

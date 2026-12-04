@@ -33,6 +33,7 @@ sha256_file() {
 
 make_stub delta
 make_stub obscura
+make_stub chrome-devtools
 # agy has its own contract in install-apps-agy.bash; here it is already installed.
 make_stub agy
 
@@ -692,5 +693,38 @@ if INSTALL_APPS_TEST_UPDATER_EXIT=1 run_agent_tools >"$test_root/agent-tools-3.o
   exit 1
 fi
 test "$(agent_tools_runs)" -eq 2
+
+# chrome-devtools-mcp (CLI)
+cd4a_bin="$test_root/cd4a-bin"
+mkdir -p "$cd4a_bin"
+cat >"$cd4a_bin/npm" <<'STUB'
+#!/usr/bin/env bash
+printf '%s\n' "$*" >>"$CD4A_NPM_LOG"
+STUB
+chmod +x "$cd4a_bin/npm"
+
+CD4A_NPM_LOG="$test_root/cd4a-npm.log" \
+  env PATH="$cd4a_bin:/usr/bin:/bin" HOME="$fake_home" \
+  bash "$repo_root/bin/install-apps" --run-step install_chrome_devtools >"$test_root/cd4a-1.out"
+grep -Fx "install -g chrome-devtools-mcp@latest" "$test_root/cd4a-npm.log" >/dev/null
+
+# already installed -> skip npm
+make_stub chrome-devtools "$cd4a_bin"
+CD4A_NPM_LOG="$test_root/cd4a-npm.log" \
+  env PATH="$cd4a_bin:/usr/bin:/bin" HOME="$fake_home" \
+  bash "$repo_root/bin/install-apps" --run-step install_chrome_devtools >"$test_root/cd4a-2.out"
+grep -F "chrome-devtools already installed" "$test_root/cd4a-2.out" >/dev/null
+test "$(wc -l <"$test_root/cd4a-npm.log")" -eq 1
+
+# missing npm and missing chrome-devtools -> fail clearly
+cd4a_empty_bin="$test_root/cd4a-empty-bin"
+mkdir -p "$cd4a_empty_bin"
+bash_bin="$(command -v bash)"
+if env PATH="$cd4a_empty_bin" HOME="$fake_home" \
+  "$bash_bin" "$repo_root/bin/install-apps" --run-step install_chrome_devtools >"$test_root/cd4a-3.out" 2>&1; then
+  echo "install_chrome_devtools must fail when npm is unavailable" >&2
+  exit 1
+fi
+grep -F "npm is required" "$test_root/cd4a-3.out" >/dev/null
 
 echo "install-apps Linux/macOS agent CLI test: pass"

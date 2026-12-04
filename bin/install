@@ -82,6 +82,9 @@ local_config "$HOME/.claude/settings.json" "$(pwd)/agent/claude/settings.json"
 # dir ごとではなく config.toml だけをファイル単位で張る
 mkdir -p "$HOME/.config/herdr"
 link "config/herdr/config.toml" "$HOME/.config/herdr"
+# chrome-devtools-mcp / cd4a CLI の共通設定 (headless・統計/CrUX 停止・idleTimeout)
+mkdir -p "$HOME/.config/cd4a"
+link "config/cd4a/config.json" "$HOME/.config/cd4a"
 # keys.command から呼ぶ並び替え helper (PATH 経由)
 mkdir -p "$HOME/.local/bin"
 link "config/herdr/bin/herdr-swap" "$HOME/.local/bin"
@@ -160,6 +163,8 @@ link "agent/common/bin/agent-test" "$HOME/.local/bin"
 link "agent/common/bin/with-timeout" "$HOME/.local/bin"
 # 日本語の lint (本体は home-server の agent-tools updater が ~/.agents/skills/yomiyasu へ置く)
 link "agent/common/bin/yomiyasu-lint" "$HOME/.local/bin"
+# chrome-devtools-mcp CLI ラッパー (headless Linux 向け Chrome for Testing 自動検出付き)
+link "agent/common/bin/cd4a" "$HOME/.local/bin"
 # yomiyasu へ移した meiseki の入口。この checkout を指す link だけを外す
 for retired in meiseki meiseki-lint meiseki-rewrite; do
   if [ -L "$HOME/.local/bin/$retired" ] \

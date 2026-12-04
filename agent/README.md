@@ -43,6 +43,7 @@ agent/
 | `~/.grok/hooks` | `agent/grok/hooks` |
 | `~/.gemini/config/rules`, `~/.gemini/config/agents` | `agent/antigravity/*` |
 | `~/.agents/skills`, `~/.agents/agents`, `~/.agents/designs` | `agent/common/*` |
+| `~/.config/cd4a/config.json`, `~/.local/bin/cd4a` | `config/cd4a/config.json`, `agent/common/bin/cd4a` |
 
 次の設定はmachine-localなコピーとして配置します。
 
@@ -230,6 +231,11 @@ UIの表示と操作は既存のdeliverレビューで確認する。
 - `bump-tag` — semver の bump、tag、push
 - `knowledge-deposit` — 再利用する NG/正解行動やコード外の地雷だけを `$KNOWLEDGE_REPO` へ上書き維持し、
   `scripts/lint` を通して自分の差分を commit・push する
+- `chrome-devtools` — `cd4a` ラッパー経由の Chrome DevTools CLI で実ブラウザの DOM・CSS・console・network・Lighthouse a11y・性能トレース・Heap snapshot を調査する（MCP 常駐ではなくオンデマンド CLI を既定にし、`~/.config/cd4a/config.json` で headless・isolated・統計/CrUX 停止・`idleTimeout: 15m` を適用）
+- `debugging` — 失敗時の証拠保全・再現・失敗層切り分け・最小化・根本修正・回帰テストまでを系統的に進める
+- `source-verify` — 実バージョン確認と一次公式資料の取得を行ってからフレームワーク・API 依存の実装を書く
+- `perf-optimize` — 同条件ベースライン計測・ボトルネック特定・最小修正・再計測で性能改善を行う
+- `security-harden` — `security-by-exposure` 前提で信頼境界・入力・認可・秘密管理・LLM 出力境界を実装・監査する
 
 設計・実装・検証は [deliver](common/skills/deliver/SKILL.md) が所有する。
 通常は着手時にリモートと同期し、完了時にcommit・pushする。明示されたローカル限定の指示は優先する。

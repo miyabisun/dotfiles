@@ -95,6 +95,7 @@ managed_links="
 .claude/hooks agent/claude/hooks
 .claude/rules/GLOBAL.md agent/common/rules/GLOBAL.md
 .config/herdr/config.toml config/herdr/config.toml
+.config/cd4a/config.json config/cd4a/config.json
 .local/bin/herdr-swap config/herdr/bin/herdr-swap
 .codex/ergo.config.toml agent/codex/ergo.config.toml
 .codex/hooks.json agent/codex/hooks.json
@@ -111,6 +112,7 @@ managed_links="
 .agents/designs agent/common/designs
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
 .local/bin/yomiyasu-lint agent/common/bin/yomiyasu-lint
+.local/bin/cd4a agent/common/bin/cd4a
 .local/bin/tmux-session-picker config/tmux/bin/tmux-session-picker
 .local/bin/tmux-mux config/tmux/bin/tmux-mux
 .config/sheldon/plugins.toml config/zsh/plugins.toml

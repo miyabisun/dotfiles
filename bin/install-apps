@@ -456,6 +456,25 @@ MSG
 }
 
 # ---------------------------------------------------------------------------
+# Chrome DevTools CLI (chrome-devtools-mcp) — on-demand DevTools debugging CLI
+# ---------------------------------------------------------------------------
+install_chrome_devtools() {
+  if command -v chrome-devtools >/dev/null 2>&1; then
+    echo "==> chrome-devtools already installed ($(chrome-devtools --version 2>/dev/null | head -1))"
+    return
+  fi
+
+  if ! command -v npm >/dev/null 2>&1; then
+    echo "==> npm is required to install chrome-devtools-mcp (install Node.js via fnm first)" >&2
+    return 1
+  fi
+
+  echo "==> Installing chrome-devtools-mcp..."
+  npm install -g chrome-devtools-mcp@latest
+  echo "==> chrome-devtools-mcp installed"
+}
+
+# ---------------------------------------------------------------------------
 # agent のツール (yomiyasu) — 版と置き場は home-server の agent-tools updater
 # (systemd/agent-tools/tools.yaml と 1 日 1 回の timer) が持つ。ここは版を持たず、
 # updater が入っていれば 1 回実行するだけ。updater は downgrade を拒否するので、
@@ -485,7 +504,7 @@ fi
 # installer 内部の fail-fast がそのまま生きる。
 failed=""
 for step in install_agent_clis install_mux install_pen install_delta \
-  install_rbw install_obscura install_agent_tools; do
+  install_rbw install_obscura install_chrome_devtools install_agent_tools; do
   if ! bash "$0" --run-step "$step"; then
     failed="$failed $step"
   fi
