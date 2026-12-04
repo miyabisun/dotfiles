@@ -63,8 +63,8 @@ OrcaServerで公開モデルをプレートへ保存したり、フィラメン�
 [MCP接続手順](orca-mcp.md)に従い、利用するマシンの接続先を登録します。
 操作は小さな[orca-plate](common/skills/orca-plate/SKILL.md)と[orca-material](common/skills/orca-material/SKILL.md)に分かれています。
 
-agent-hubはRTX 5060 Ti（ComfyUI・video-desk常駐）とRTX 3060（three-live専有、`THREE_LIVE_GPU=10de:2544`）の2枚構成で、
-three-liveの書き出し時にvideo-deskを止める必要はありません。
+agent-hubはRTX 5060 Ti（ComfyUI・video-desk常駐）とRTX 3060（moca-studio専有、`MOCA_STUDIO_GPU=10de:2544`）の2枚構成で、
+moca-studioの書き出し時にvideo-deskを止める必要はありません。
 video-deskの待機列の停止・再開・確認（userの号令やComfyUI直接検証・保守時の一時停止）は[video-desk-queue](common/skills/video-desk-queue/SKILL.md)にあります（単一GPU時の切換器リファレンスは[gpu-switch](common/skills/gpu-switch/SKILL.md)）。
 
 userに見せる動画・画像はagent-hubのdepot-serverへ入れ、URLを渡します。

@@ -5,7 +5,7 @@ description: >-
   userから「video-deskを止めて」「動画生成を一時停止して」「video-deskを再開して」「待機列は？」と
   号令されたとき、またはモデル更新・設定変更・ComfyUIの直接検証・メンテナンスなどの前後に
   agent自身の判断で待機列を一時停止・再開するときに使う。
-  three-liveの書き出しは別GPU（RTX 3060）で動くため待機列を止める必要はない。
+  moca-studioの書き出しは別GPU（RTX 3060）で動くため待機列を止める必要はない。
 ---
 
 # video-desk-queue
