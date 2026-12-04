@@ -1,6 +1,6 @@
 ---
 name: ui-checker
-description: WebまたはAndroidの実画面で表示と操作を測り、条件の充足と画面全体の変化を担当へ返す。
+description: Web・Android・Desktop（GPUI等）の実画面で表示と操作を測り、条件の充足と視覚的破綻の有無を担当へ返す。
 tools:
   - read_file
   - run_command

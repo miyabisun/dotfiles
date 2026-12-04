@@ -20,7 +20,7 @@ description: >-
   Rustなら `cargo fmt --check` と `cargo clippy --all-targets -- -D warnings` である。
   linterとformatterで確かめていない差分をcommitしない。CIやpush後の検査に任せない。buildも通す。
   通す範囲と回数は[検証の回数と時間](#検証の回数と時間)に従う。
-- UI実測はWebならfrontend-design、Androidならandroid-ui-checkへ渡す。
+- UI実測はWebならfrontend-design、Androidならandroid-ui-check、Desktop（GPUI等）ならdesktop-uiへ渡す。
 
 Claude Code / Codex など `agent-test` hook が導入された環境では、対象repoで上の検証を `agent-test run -- <既存コマンドと引数>` で実行する。hook が無い環境では対象repoの既存コマンドを直接実行する。
 stage・検証・commitは別コマンドにし、検証後に編集したら影響範囲を再検証する。

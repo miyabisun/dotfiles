@@ -1,60 +1,42 @@
 ---
 name: frontend-design
 description: >-
-  HTML・CSS・JavaScript・SvelteなどブラウザUIを作る・直すときに使う。画面の引き算（初期表示の削減・アイコン化・開閉）と、Chromiumの実画面での実測まで行う。native UI、backend、文書だけの変更には使わない。
+  HTML・CSS・JavaScript・SvelteなどブラウザUIを作る・直すときに使う。design-contextの整頓原則とDesign ContractをWeb標準へ実装し、Chromiumの実画面での実測まで行う。native UI、backend、文書だけの変更には使わない。
 ---
 
-# Web UIを作り、削り、実測する
+# Web UIを作り、整え、実測する
 
 [実装方針の適用境界](../deliver/implementation-scope.md)を適用してから進める。
 
-入力は要求、[design-context](../design-context/SKILL.md)の結果、製品DESIGN.md、既存のtoken/componentと実装経路。
-適用するデザイン方針が未確認ならdesign-contextを先に読む。
+入力は要求、[design-context](../design-context/SKILL.md)の Design Contract と決定、製品 `DESIGN.md`、既存の token/component と実装経路。
+適用するデザイン方針や画面の整理方針が未確認なら、実装前に `design-context` を読む。
 
 ## 実装
 
-1. 既存component、token、semantic HTMLとCSSの標準機能を使う。
-   見た目だけでなく、文言・状態・URL・keyboard・focus・ARIAも変更の影響に含める。
-2. SVGは製品のアイコン辞書を再利用する。不要な依存や独自widgetを足さない。
-   新規/変更する純粋な判断は [test-verify](../test-verify/SKILL.md)のTDDに従う。
-
-## 画面の引き算
-
-作った画面・触った画面のすべてに、担当が自分から適用する。
-ユーザーが部品ごとに削除を指示するのを待たない。DESIGN.mdや形式lintへの適合だけで完了にしない。
-減らすのは読む量と操作の手間である。利用者が探す対象名・材料名・数値・状態は消さない。
-
-1. 代表データで、初期表示の要素（見出し・文・ボタン・リンク・バッジ・入力）を列挙する。
-2. 各要素を、対象（何を）・状態（今どうか）・主操作（次に何をするか）に分ける。
-   どれにも当たらない説明・注意書き・補助操作は初期表示から外す。
-   同じ値（コード・件数・状態）を2か所に出さない。
-3. 残す補足・詳細・長い原因は、既定で閉じた開閉（`<details>` など）へ入れる。不要なものは削除する。
-4. 定型操作（編集・削除・複製・更新・設定・外部リンクなど）は既存SVGアイコンのボタンにする。
-   accessible name、keyboard操作、可視focusを付ける。主操作は短い動詞のラベルにする。
-   ボタンの文言で手順や理由を説明しない。
-5. アイコンへの常設ラベルや説明は、配置とアイコンだけでは識別できない操作に限る。
-6. 色だけで状態を伝えないために足すのは、短い状態名やコードまでとする。説明は開閉へ入れる。
-   エラーのコード・短い意味・復帰操作は初期表示に残す。
-7. 同じデータとviewportで、初期表示の文字数と、目的達成までの操作回数をbefore/afterで測る。
-   減っていなければ手順2へ戻る。
+1. **Web 標準と既存資産**: 既存 component・token・セマンティック HTML（`<button>`, `<a>`, `<label>`, `<nav>`, `<main>`, `<table>`, `<details>`, `<dialog>`）と CSS の標準機能を使う。`<div>` や `<span>` でボタン・リンクを代用しない。見た目だけでなく、文言・状態・URL・keyboard・focus・ARIA も変更の影響に含める。
+2. **整頓の 5 原則の Web 適用**: [design-context](../design-context/SKILL.md)の整頓の 5 原則を実装する。
+   - 定型操作（編集・削除・複製・更新・設定・外部リンクなど）は既存 SVG アイコン辞書のボタンにし、accessible name・keyboard 操作・可視 focus を付ける。アイコンへの常設ラベルは配置とアイコンだけでは識別できない操作に限る。
+   - 残す補足・詳細・長い原因は既定で閉じた開閉（`<details>` など）へ入れる。不要な説明や不要な依存・独自 widget を足さない。
+   - 変更前後の画面がある場合は、同じデータと viewport で初期表示の文字数・ボタン数・目的達成までの操作回数を before/after で比べ、増えていれば構成を見直す。
+3. **アクセシビリティ（WCAG 2.2 AA）**:
+   - メニュー・ダイアログ・タブ・リストボックス等の複合部品は WAI-ARIA APG のキー操作とフォーカス管理（モーダル内のフォーカストラップと閉じた時のトリガー復帰）に従う。
+   - すべての入力欄に可視 `<label>` を紐付け、エラー文は `aria-describedby` や `role="alert"`、状態変化は `role="status"`（`aria-live="polite"`）で伝える。
+   - 見出しレベル（`h1` → `h2` → `h3`）を飛ばさず、文書言語（`lang`）とページタイトルを維持する。
+   - `prefers-reduced-motion: reduce` で動きを止め、200% 拡大でも情報が欠けないようにする。
+4. **AI 生成 UI の典型劣化を避ける**: 製品 token 外の任意 px や生 hex、過剰な丸み・影・グラデーション、意味のない均一カード量産、仮のダミー数値やプレースホルダ文言を持ち込まない。
+5. **TDD**: 新規・変更する副作用のない判断は [test-verify](../test-verify/SKILL.md)の TDD に従う。
 
 ## 実測
 
-1. 対象repoのbuild・起動・試験の設定を使い、画面をChromiumで開いてChromeDriverで操作する。
-   道具の決まりはGLOBALの「ツール」が持つ。
-2. 同じデータとviewportで変更前後の全体を表示し、画像と実際の操作を確認する。
-   主情報の面積、見える件数、重複、アクセントの強さも比べる。
-3. 新規UIは明暗・狭幅・長文・空/失敗・keyboard/focusを通す。部分変更は影響する条件だけを選ぶ。
-   CSS値や文字列の存在だけで外観・使いやすさを合格にしない。
+1. 対象 repo の build・起動・試験の設定を使い、画面を Chromium で開いて ChromeDriver で操作する。道具の決まりは GLOBAL の「ツール」が持つ。対話的な DOM・CSS・a11y tree・Lighthouse 調査には [chrome-devtools](../chrome-devtools/SKILL.md)を使える。
+2. 同じデータと viewport で変更前後の全体を表示し、**担当者自身が画像と実際の操作を確認する**。主情報の面積、固定帯の占有率、境界とグルーピング、ボタン密度、重複、アクセントの強さも比べる。
+3. 新規 UI は明暗・狭幅（320/375px・768px・1280/1440px）・長文・空/読込/失敗・keyboard/focus（Tab / Shift+Tab / Enter / Escape）を通す。部分変更は影響する条件だけを選ぶ。CSS 値や文字列の存在だけで外観・使いやすさを合格にしない。
 4. ページ全体のスクロールバーを確かめる。画面内の一覧などのスクロール領域は対象外。
-   - レスポンシブ対応した画面は、スマホ幅（横400px想定）で表示し、ページ全体の横スクロールバーが出ないこと。
-   - Webアプリとしてページ全体のレイアウトを固定している画面は、ページ全体の縦スクロールバーが出ないこと。
+   - レスポンシブ対応した画面は、スマホ幅（横 400px 想定、必要に応じて 320/375px）で表示し、ページ全体の横スクロールバーが出ないこと。
+   - Web アプリとしてページ全体のレイアウトを固定している画面は、ページ全体の縦スクロールバーが出ないこと。
 
-   `document.documentElement` の `scrollWidth`・`scrollHeight` を `innerWidth`・`innerHeight` と比べて測る。
-   headless Chromiumの画像にはスクロールバーの映らない場合があるため、目視だけで合格にしない。
-5. 必要な挙動の回帰テストは対象repoへ残す。層の分け方はGLOBALの「ツール」に従う。
-   画面の試験が無い新しい製品は、jsdomの層から作り、Chromiumの層はengineが要る試験が出た時に足す。
-   散文やライブラリそのものを再テストしない。自分のプロセスと隔離データだけを片付ける。
+   `document.documentElement` の `scrollWidth`・`scrollHeight` を `innerWidth`・`innerHeight` と比べて測る。headless Chromium の画像にはスクロールバーの映らない場合があるため、目視だけで合格にしない。
+5. 必要な挙動の回帰テストは対象 repo へ残す。層の分け方は GLOBAL の「ツール」に従う。画面の試験が無い新しい製品は jsdom の層から作り、Chromium の層は engine が要る試験が出た時に足す。散文やライブラリそのものを再テストしない。自分のプロセス・一時画像・隔離データだけを片付ける。
 
-出力は差分、引き算のbefore/after（文字数・操作回数）、条件ごとの観測・画像と未確認。
-未達は担当が直し、[ui-review](../ui-review/SKILL.md)へ渡す。commit/pushまでの依頼は[deliver](../deliver/SKILL.md)へ戻して完走する。
+出力は差分、整理・引き算の観測（before/after または Design Contract 適合）、条件ごとの観測・画像と未確認。
+未達は担当が直し、[ui-review](../ui-review/SKILL.md)へ渡す。commit/push までの依頼は [deliver](../deliver/SKILL.md)へ戻して完走する。

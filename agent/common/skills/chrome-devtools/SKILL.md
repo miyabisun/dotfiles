@@ -46,12 +46,14 @@ cd4a stop
 3. スタイル崩れは `get_css_styles` と `resize_page`（スマホ幅 400px 等）で確認する。
 
 ### 2. アクセシビリティ（a11y）監査
-1. `take_snapshot` で支援技術から見える構造（landmark・見出し階層・accessible name）を直接確認する。
-2. `cd4a lighthouse_audit 1 --mode navigation --outputDirPath /tmp/cd4a-lh` を実行し、`report.json` から失敗項目だけ抽出する。
+1. `take_snapshot` で支援技術から見える構造（landmark・見出し階層・accessible name）を取り、`take_screenshot` の視覚的な並びと論理順序が食い違っていないか照合する。
+2. `list_console_messages`（`types: ["issue"]` 等）でブラウザ標準の a11y 警告（ラベル欠落・不正な ARIA）を確認する。
+3. `cd4a lighthouse_audit 1 --mode navigation --outputDirPath /tmp/cd4a-lh` を実行し、`report.json` から失敗項目だけ抽出する。
    ```bash
    jq -r '.audits | to_entries[] | select(.value.score != null and .value.score < 1) | "\(.key): \(.value.title) (score=\(.value.score))"' /tmp/cd4a-lh/report.json
    ```
-3. キーボード移動（`press_key` で `Tab` / `Enter` / `Escape`）と可視 focus は実操作で確認する。
+4. 必要に応じて `evaluate_script`（読み取り専用）で文書設定（`document.documentElement.lang`・`document.title`・`meta[name="viewport"]`）、ラベル未紐付け入力（`input/select/textarea` の `labels` と `aria-label`）、操作部品の描画サイズ（`getBoundingClientRect`）を実測する。
+5. 自動監査だけで完了にせず、キーボード移動（`press_key` で `Tab` / `Shift+Tab` / `Enter` / `Escape`）と可視 focus・モーダルのフォーカス復帰を実操作で確認する。
 
 ### 3. パフォーマンス・LCP 調査
 1. `cd4a performance_start_trace 1 --reload true --autoStop true`（または手動で `performance_start_trace` → 操作 → `performance_stop_trace`）でトレースを取る。
