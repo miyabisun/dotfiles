@@ -120,6 +120,7 @@
   },
   "language": "Japanese",
   "effortLevel": "high",
+  "autoMemoryEnabled": false,
   "tui": "fullscreen",
   "skipDangerousModePermissionPrompt": true,
   "theme": "dark-daltonized",
