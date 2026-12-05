@@ -1,0 +1,4 @@
+interface:
+  display_name: "Label Print"
+  short_description: "label-server MCPでBrother PT-P700からラベルを印刷する"
+  default_prompt: "Use $label-print for the relevant part of this task."
