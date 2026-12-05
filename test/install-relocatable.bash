@@ -89,11 +89,6 @@ managed_links="
 .config/git config/git
 .config/nvim config/nvim
 .config/tmux config/tmux
-.claude/skills agent/common/skills
-.claude/agents agent/common/agents
-.claude/designs agent/common/designs
-.claude/hooks agent/claude/hooks
-.claude/rules/GLOBAL.md agent/common/rules/GLOBAL.md
 .config/herdr/config.toml config/herdr/config.toml
 .config/cd4a/config.json config/cd4a/config.json
 .local/bin/herdr-swap config/herdr/bin/herdr-swap
@@ -141,16 +136,13 @@ for retired in meiseki meiseki-lint; do
 done
 test "$(readlink "$home1/.local/bin/meiseki-rewrite")" = /opt/elsewhere/meiseki-rewrite
 
-# The shared rule is loaded directly; fresh installs do not create old wrappers.
-for old_rule in CLAUDE.md GLOBAL.md; do
-  test ! -e "$home1/.claude/$old_rule" && test ! -L "$home1/.claude/$old_rule"
-done
+# Fresh installs do not create ~/.claude.
+test ! -e "$home1/.claude" && test ! -L "$home1/.claude"
 
 # machine-local config は symlink ではなく独立した複製で置かれる。
-# harness (Claude Code / Codex / Grok) が live file へ書き戻す状態を dotfiles の
+# harness (Codex / Grok) が live file へ書き戻す状態を dotfiles の
 # worktree へ漏らさないための境界であり、dotfiles への反映は config-merge が担う。
 local_copies="
-.claude/settings.json agent/claude/settings.json
 .codex/config.toml agent/codex/config.toml
 .grok/config.toml agent/grok/config.toml
 "
@@ -167,99 +159,52 @@ while read -r copy_rel source_rel; do
 done <<<"$local_copies"
 
 # live file への machine-local な書き込みは、install を再実行しても上書きされない。
-printf '%s\n' '{ "model": "machine-local" }' >"$home1/.claude/settings.json"
-local_settings_sha="$(sha256_file "$home1/.claude/settings.json")"
+printf '%s\n' '# machine-local setting' >>"$home1/.codex/config.toml"
+local_codex_sha="$(sha256_file "$home1/.codex/config.toml")"
 run_install "$home1" >"$test_root/run-localkeep.out"
-if [[ "$(sha256_file "$home1/.claude/settings.json")" != "$local_settings_sha" ]]; then
-  echo 'install must not overwrite machine-local .claude/settings.json' >&2
+if [[ "$(sha256_file "$home1/.codex/config.toml")" != "$local_codex_sha" ]]; then
+  echo 'install must not overwrite machine-local .codex/config.toml' >&2
   exit 1
 fi
 
-# legacy の dotfiles symlink は、内容を保ったまま独立した複製へ移行される。
+# legacy の dotfiles symlink は内容を保ったまま独立した複製へ移行され、
+# 退役した ~/.claude 向け symlink はこの checkout を指すものだけ除去される。
 home_legacy="$test_root/home-legacy"
 seed_rc "$home_legacy"
-mkdir -p "$home_legacy/.claude"
-ln -s "$repo_copy/agent/claude/settings.json" "$home_legacy/.claude/settings.json"
+mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules"
+ln -s "$repo_copy/agent/codex/config.toml" "$home_legacy/.codex/config.toml"
+ln -s "$repo_copy/agent/common/skills" "$home_legacy/.claude/skills"
+ln -s "$repo_copy/agent/claude/hooks" "$home_legacy/.claude/hooks"
+ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.claude/rules/GLOBAL.md"
 ln -s "$repo_copy/agent/claude/CLAUDE.md" "$home_legacy/.claude/CLAUDE.md"
-ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.claude/GLOBAL.md"
+printf 'keep user claude config\n' >"$home_legacy/.claude/settings.json"
+printf 'keep external target\n' >"$test_root/external-claude-rule"
+ln -s "$test_root/external-claude-rule" "$home_legacy/.claude/GLOBAL.md"
 run_install "$home_legacy" >"$test_root/run-legacy.out"
-if [[ -L "$home_legacy/.claude/settings.json" ]]; then
-  echo 'legacy .claude/settings.json symlink must be migrated to a copy' >&2
+if [[ -L "$home_legacy/.codex/config.toml" ]]; then
+  echo 'legacy .codex/config.toml symlink must be migrated to a copy' >&2
   exit 1
 fi
-cmp -s "$home_legacy/.claude/settings.json" \
-  "$repo_copy/agent/claude/settings.json" \
-  || { echo 'migration must preserve the live settings contents' >&2; exit 1; }
-for old_rule in CLAUDE.md GLOBAL.md; do
-  test ! -e "$home_legacy/.claude/$old_rule" && test ! -L "$home_legacy/.claude/$old_rule"
+cmp -s "$home_legacy/.codex/config.toml" \
+  "$repo_copy/agent/codex/config.toml" \
+  || { echo 'migration must preserve the live config contents' >&2; exit 1; }
+for retired_claude in skills hooks rules/GLOBAL.md CLAUDE.md; do
+  test ! -e "$home_legacy/.claude/$retired_claude" && test ! -L "$home_legacy/.claude/$retired_claude"
 done
-test "$(readlink "$home_legacy/.claude/rules/GLOBAL.md")" = "$repo_copy/agent/common/rules/GLOBAL.md"
-
-# Unmanaged old instruction files and links stay intact, alongside other rules.
-for kind in file symlink; do
-  custom_home="$test_root/custom-$kind"
-  seed_rc "$custom_home"
-  mkdir -p "$custom_home/.claude/rules"
-  printf 'keep other rule\n' >"$custom_home/.claude/rules/custom.md"
-  printf 'keep target\n' >"$test_root/custom-target-$kind"
-  for old_rule in CLAUDE.md GLOBAL.md; do
-    if [[ "$kind" == file ]]; then
-      printf 'keep user rule\n' >"$custom_home/.claude/$old_rule"
-    else
-      ln -s "$test_root/custom-target-$kind" "$custom_home/.claude/$old_rule"
-    fi
-  done
-  run_install "$custom_home" >"$test_root/custom-$kind.out"
-  for old_rule in CLAUDE.md GLOBAL.md; do
-    if [[ "$kind" == file ]]; then
-      test ! -L "$custom_home/.claude/$old_rule"
-      test "$(cat "$custom_home/.claude/$old_rule")" = 'keep user rule'
-    else
-      test "$(readlink "$custom_home/.claude/$old_rule")" = "$test_root/custom-target-$kind"
-    fi
-  done
-  test "$(cat "$custom_home/.claude/rules/custom.md")" = 'keep other rule'
-  test "$(cat "$test_root/custom-target-$kind")" = 'keep target'
-done
-
-# A conflicting destination must not erase the existing managed entrance.
-for kind in file directory symlink parent; do
-  conflict_home="$test_root/conflict-$kind"
-  seed_rc "$conflict_home"
-  mkdir -p "$conflict_home/.claude"
-  ln -s "$repo_copy/agent/claude/CLAUDE.md" "$conflict_home/.claude/CLAUDE.md"
-  ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$conflict_home/.claude/GLOBAL.md"
-  if [[ "$kind" == parent ]]; then
-    printf 'keep rules file\n' >"$conflict_home/.claude/rules"
-  else
-    mkdir -p "$conflict_home/.claude/rules"
-    case "$kind" in
-      file) printf 'keep rule\n' >"$conflict_home/.claude/rules/GLOBAL.md" ;;
-      directory) mkdir "$conflict_home/.claude/rules/GLOBAL.md" ;;
-      symlink) ln -s "$test_root/missing-target" "$conflict_home/.claude/rules/GLOBAL.md" ;;
-    esac
-  fi
-  before_rules="$(snapshot_home "$conflict_home/.claude")"
-  if run_install "$conflict_home" >"$test_root/conflict-$kind.out" 2>&1; then
-    echo "conflicting Claude rule destination must fail: $kind" >&2
-    exit 1
-  fi
-  test "$(readlink "$conflict_home/.claude/CLAUDE.md")" = "$repo_copy/agent/claude/CLAUDE.md"
-  test "$(readlink "$conflict_home/.claude/GLOBAL.md")" = "$repo_copy/agent/common/rules/GLOBAL.md"
-  test "$(snapshot_home "$conflict_home/.claude")" = "$before_rules"
-done
+test "$(cat "$home_legacy/.claude/settings.json")" = 'keep user claude config'
+test "$(readlink "$home_legacy/.claude/GLOBAL.md")" = "$test_root/external-claude-rule"
 
 # 移行後は source から独立している (source を触っても live は動かない)。
 # copy には .git が無いので、戻すのは checkout ではなく取っておいた控えである
 # (`head -n -1` は GNU 拡張で、BSD head は負の行数を受け付けない)。
-settings_src="$repo_copy/agent/claude/settings.json"
-cp "$settings_src" "$test_root/settings.json.orig"
-printf '%s\n' '{ "model": "source-moved" }' >>"$settings_src"
-if cmp -s "$home_legacy/.claude/settings.json" "$settings_src"; then
+codex_src="$repo_copy/agent/codex/config.toml"
+cp "$codex_src" "$test_root/config.toml.orig"
+printf '%s\n' '# source-moved' >>"$codex_src"
+if cmp -s "$home_legacy/.codex/config.toml" "$codex_src"; then
   echo 'migrated copy must be independent of the dotfiles source' >&2
   exit 1
 fi
-cp "$test_root/settings.json.orig" "$settings_src"
+cp "$test_root/config.toml.orig" "$codex_src"
 
 # 実体が repo に無い .deepl.json の link 項目は撤去済みであること。
 if [[ -e "$home1/.config/.deepl.json" || -L "$home1/.config/.deepl.json" ]]; then

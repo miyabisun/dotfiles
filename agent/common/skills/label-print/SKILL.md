@@ -34,12 +34,11 @@ MCP の URL はマシンごとの設定に登録し、dotfiles のテンプレ�
 `label-server` は homeserver の 5006 番で動く。
 homeserver では `http://127.0.0.1:5006/mcp`、agent-hub など別マシンでは
 `http://192.168.1.100:5006/mcp` を使う。
-未登録なら次で追加し、`claude mcp get label-server`（agy は `agy mcp list`）で接続を確かめる。
+未登録なら次で追加し、`codex mcp get label_server` や `agy mcp list` で接続を確かめる。
 追加した MCP のツールは次のセッションから使える。今のセッションでは同じ URL へ
 MCP の HTTP（`initialize` → `tools/call`）で直接送ってよい。
 
 ```sh
-claude mcp add --transport http --scope user label-server <MCP URL>
 codex mcp add label_server --url <MCP URL>
 agy mcp add label-server <MCP URL>
 ```

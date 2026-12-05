@@ -13,7 +13,7 @@ RECHECK = dict(verdict="pass", items=[dict(id="1", resolved=True, reason="fixed"
 
 
 class ReviewPresets(unittest.TestCase):
-    caller = "claude"
+    caller = "agy"
     backend = "codex"
 
     def setUp(self):
@@ -22,24 +22,26 @@ class ReviewPresets(unittest.TestCase):
         self.root = Path(self.tmp.name)
         self.result = self.root / "result.json"
         self.capture = self.root / "capture.json"
-        self.stub = self.root / "codex"
+        self.stub = self.root / "backend-stub"
         self.stub.write_text('''#!/usr/bin/env python3
 import json, os, pathlib, sys, time
 a = sys.argv
-claude = '--json-schema' in a
-schema = json.loads(a[a.index('--json-schema')+1] if claude else pathlib.Path(a[a.index('--output-schema')+1]).read_text())
-pathlib.Path(os.environ['CAPTURE']).write_text(json.dumps(dict(schema=schema, prompt=sys.stdin.read(), args=a, cwd=os.getcwd())))
+agy = '--json-schema' in a
+schema = json.loads(pathlib.Path(a[a.index('--json-schema' if agy else '--output-schema')+1]).read_text())
+prompt = a[a.index('-p')+1] if agy else sys.stdin.read()
+pathlib.Path(os.environ['CAPTURE']).write_text(json.dumps(dict(schema=schema, prompt=prompt, args=a, cwd=os.getcwd())))
 time.sleep(float(os.environ.get('SLEEP', '0')))
 if os.environ.get('OMIT') != '1':
-    if claude:
-        print(os.environ.get('RAW', json.dumps(dict(type='result', subtype='success', is_error=os.environ.get('ERROR') == '1', structured_output=json.loads(os.environ['REPLY'])))))
+    if agy:
+        status = 'FAILED' if os.environ.get('ERROR') == '1' else 'SUCCESS'
+        print(os.environ.get('RAW', json.dumps(dict(status=status, structured_output=json.loads(os.environ['REPLY'])))))
     else:
         pathlib.Path(a[a.index('-o')+1]).write_text(os.environ.get('RAW', os.environ['REPLY']))
 print('verbose execution log' * 1000, file=sys.stderr)
 sys.exit(int(os.environ.get('STATUS', '0')))
 ''')
         self.stub.chmod(0o755)
-        self.env = dict(os.environ, REVIEW_CODEX=str(self.stub), REVIEW_CLAUDE=str(self.stub), CAPTURE=str(self.capture))
+        self.env = dict(os.environ, REVIEW_CODEX=str(self.stub), REVIEW_AGY=str(self.stub), CAPTURE=str(self.capture))
 
     def run_review(self, kind="implementation", reply=None, **env):
         self.env.update(env, REPLY=json.dumps(PASS if reply is None else reply))
@@ -65,13 +67,14 @@ sys.exit(int(os.environ.get('STATUS', '0')))
         self.assertEqual(run.returncode, 0, run.stderr)
         capture = json.loads(self.capture.read_text())
         args = capture["args"]
-        flag, model = ("--model", "claude-fable-5-1") if self.backend == "claude" else ("-m", "gpt-6-astra")
-        self.assertEqual(args[args.index(flag)+1], model)
-        if self.backend == "claude":
+        if self.backend == "agy":
             self.assertEqual(capture["cwd"], str(self.root))
-            self.assertEqual(args[args.index("--tools")+1], "Read,Glob,Grep")
-            self.assertIn("--safe-mode", args)
-            self.assertIn("--strict-mcp-config", args)
+            self.assertIn("--sandbox", args)
+            self.assertIn("--disable-slash-commands", args)
+            self.assertEqual(args[args.index("--effort")+1], "high")
+            self.assertEqual(args[args.index("--output-format")+1], "json")
+        else:
+            self.assertEqual(args[args.index("-m")+1], "gpt-6-astra")
 
     def test_changes_required_is_valid_result(self):
         reply = dict(PASS, verdict="changes_required", blocking=[
@@ -135,9 +138,10 @@ sys.exit(int(os.environ.get('STATUS', '0')))
         self.assertEqual(run.returncode, 0, run.stderr)
 
 
-class ClaudePresets(ReviewPresets):
+class AgyBackendPresets(ReviewPresets):
+    """Codex routes cross-model review to Antigravity CLI (agy)."""
     caller = "codex"
-    backend = "claude"
+    backend = "agy"
 
     def test_error_envelope_is_not_pass(self):
         run = self.run_review(ERROR="1")
@@ -145,7 +149,7 @@ class ClaudePresets(ReviewPresets):
         self.assertFalse(self.result.exists())
 
     def test_missing_structured_output_is_not_a_result(self):
-        run = self.run_review(RAW=json.dumps(dict(is_error=False, subtype="success", result="pass")))
+        run = self.run_review(RAW=json.dumps(dict(status="SUCCESS", response="pass")))
         self.assertNotEqual(run.returncode, 0)
         self.assertFalse(self.result.exists())
 
@@ -160,11 +164,11 @@ class ClaudePresets(ReviewPresets):
         self.assertEqual(json.loads(self.result.read_text()), ["custom"])
         self.assertEqual(json.loads(self.capture.read_text())["prompt"], "custom task")
 
-
-class AgyPresets(ReviewPresets):
-    """agy routes cross-model review to Codex."""
-    caller = "agy"
-    backend = "codex"
+    def test_claude_caller_is_rejected(self):
+        run = subprocess.run([str(REVIEW), str(self.root), "--from", "claude", "--kind", "implementation",
+                              "--result", str(self.result)], input="task", text=True,
+                             capture_output=True, env=self.env)
+        self.assertEqual(run.returncode, 2)
 
 
 if __name__ == "__main__":

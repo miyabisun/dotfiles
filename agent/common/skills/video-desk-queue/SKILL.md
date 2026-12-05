@@ -63,7 +63,11 @@ curl -fsS -X PUT http://127.0.0.1:5018/api/hold \
 
 ## 接続・HTTP フォールバック
 
-agent-hub 上の Claude Code・Codex・Antigravity（`agy`）には `http://127.0.0.1:5018/mcp` を登録する（手順は [gpu-switch](../gpu-switch/SKILL.md#接続)）。
+agent-hub 上の Codex・Antigravity（`agy`）には `http://127.0.0.1:5018/mcp` を登録する（マシンごとの設定に置き、dotfiles のテンプレートへ入れない）。
+
+- Codex: `~/.codex/config.toml` に `[mcp_servers.video_desk]` と `url = "http://127.0.0.1:5018/mcp"` を追記する
+- agy: `agy mcp add video-desk http://127.0.0.1:5018/mcp`
+
 MCP が使えない場所では同じ操作を HTTP で行う。
 
 ```sh

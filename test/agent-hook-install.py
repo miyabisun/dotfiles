@@ -23,7 +23,7 @@ with tempfile.TemporaryDirectory() as temp:
                        stdout=subprocess.DEVNULL, check=True)
 
     def launch_hooks():
-        for relative in ('.codex/hooks.json', '.claude/settings.json', '.grok/hooks/lifecycle.json'):
+        for relative in ('.codex/hooks.json', '.grok/hooks/lifecycle.json'):
             path = home / relative
             data = json.loads(path.read_text())
             for event, groups in data['hooks'].items():
@@ -59,17 +59,8 @@ with tempfile.TemporaryDirectory() as temp:
                     key = f'{home}/.codex/hooks.json:{event}:0:0'
                     file.write(f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{event}"\n')
         path.chmod(0o600)
-    path = home / '.claude/settings.json'
-    data = json.loads(path.read_text())
-    data['hooks']['SessionStart'][0]['hooks'].append({'type': 'command', 'command': 'true'})
-    data['machine_local'] = {'auth': 'keep'}
-    path.write_text(json.dumps(data))
-    path.chmod(0o600)
-    expected_claude = json.loads(json.dumps(data))
     install()
     launch_hooks()
-    assert json.loads(path.read_text()) == expected_claude
-    assert path.stat().st_mode & 0o777 == 0o600
     for runtime in ('codex', 'grok'):
         path = home / f'.{runtime}/config.toml'
         config = tomllib.loads(path.read_text())
@@ -81,7 +72,7 @@ with tempfile.TemporaryDirectory() as temp:
             assert len(state) == 3
             for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
                 assert state[f'{home}/.codex/hooks.json:{event}:0:0']['trusted_hash'] == event
-    snapshots = {p: p.read_bytes() for p in (home / '.codex/config.toml', home / '.grok/config.toml', home / '.claude/settings.json')}
+    snapshots = {p: p.read_bytes() for p in (home / '.codex/config.toml', home / '.grok/config.toml')}
     install()
     assert all(p.read_bytes() == content for p, content in snapshots.items())
     # Use the actual Herdr integration installer, not a fabricated hook fixture.
@@ -91,14 +82,16 @@ with tempfile.TemporaryDirectory() as temp:
     tool_bin.mkdir()
     (tool_bin / 'herdr').symlink_to(herdr)
     env['PATH'] = f'{tool_bin}:/usr/bin:/bin'
+    stale_claude_reporter = home / '.local/bin/herdr-claude-agent-state.sh'
+    stale_claude_reporter.write_text('#!/bin/sh\nexit 0\n')
     install()
     assert all(p.read_bytes() == content for p, content in snapshots.items())
-    for agent in ('codex', 'claude'):
-        reporter = home / f'.local/bin/herdr-{agent}-agent-state.sh'
-        assert reporter.is_file() and not reporter.is_symlink()
-        assert os.access(reporter, os.X_OK)
+    assert not stale_claude_reporter.exists()
+    reporter = home / '.local/bin/herdr-codex-agent-state.sh'
+    assert reporter.is_file() and not reporter.is_symlink()
+    assert os.access(reporter, os.X_OK)
 
-    # The official scripts report real startup/resume identity to an isolated
+    # The official script reports real startup/resume identity to an isolated
     # Unix socket. No request reaches the user's live Herdr server.
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as server:
         socket_path = str(Path(temp) / 'herdr.sock')
@@ -109,34 +102,31 @@ with tempfile.TemporaryDirectory() as temp:
         for source in ('startup', 'resume'):
             if source == 'resume':
                 install()
-            for agent, relative in (('codex', '.codex/hooks.json'), ('claude', '.claude/settings.json')):
-                command = json.loads((home / relative).read_text())['hooks']['SessionStart'][0]['hooks'][0]['command']
-                requests = []
+            command = json.loads((home / '.codex/hooks.json').read_text())['hooks']['SessionStart'][0]['hooks'][0]['command']
+            requests = []
 
-                def receive():
-                    with server.accept()[0] as client:
-                        client.settimeout(2)
-                        request = json.loads(client.makefile().readline())
-                        requests.append(request)
-                        client.sendall(b'{"ok":true}\n')
+            def receive():
+                with server.accept()[0] as client:
+                    client.settimeout(2)
+                    request = json.loads(client.makefile().readline())
+                    requests.append(request)
+                    client.sendall(b'{"ok":true}\n')
 
-                listener = threading.Thread(target=receive)
-                listener.start()
-                payload = {'hook_event_name': 'SessionStart', 'session_id': 'test-session',
-                           'transcript_path': str(home / 'transcript.jsonl'), 'source': source}
-                subprocess.run(['sh', '-c', command], input=json.dumps(payload), text=True,
-                               env=env, check=True, timeout=10)
-                listener.join(timeout=6)
-                assert len(requests) == 1, (agent, source, requests)
-                request = requests[0]
-                assert request['method'] == 'pane.report_agent_session'
-                params = request['params']
-                assert params['pane_id'] == 'test:p1'
-                assert params['agent'] == agent
-                assert params['agent_session_id'] == 'test-session'
-                assert params['session_start_source'] == source
-                if agent == 'claude':
-                    assert params['agent_session_path'] == payload['transcript_path']
+            listener = threading.Thread(target=receive)
+            listener.start()
+            payload = {'hook_event_name': 'SessionStart', 'session_id': 'test-session',
+                       'transcript_path': str(home / 'transcript.jsonl'), 'source': source}
+            subprocess.run(['sh', '-c', command], input=json.dumps(payload), text=True,
+                           env=env, check=True, timeout=10)
+            listener.join(timeout=6)
+            assert len(requests) == 1, ('codex', source, requests)
+            request = requests[0]
+            assert request['method'] == 'pane.report_agent_session'
+            params = request['params']
+            assert params['pane_id'] == 'test:p1'
+            assert params['agent'] == 'codex'
+            assert params['agent_session_id'] == 'test-session'
+            assert params['session_start_source'] == source
     install()
     assert all(p.read_bytes() == content for p, content in snapshots.items())
 

@@ -10,12 +10,6 @@ agent/
 │   ├── designs/     # Legacy design-template pointers
 │   ├── rules/       # GLOBAL.md
 │   └── skills/      # Agent Skills (SKILL.md)
-├── claude/          # Claude Code only
-│   ├── hooks/
-│   ├── settings.json
-│   ├── agents → ../common/agents
-│   ├── designs → ../common/designs
-│   └── skills → ../common/skills
 ├── codex/           # Codex CLI only
 │   ├── agents/      # Codex subagent TOML role adapters
 │   ├── hooks/ + hooks.json
@@ -25,7 +19,6 @@ agent/
 │   ├── hooks/       # lifecycle + guards (JSON + shell adapters)
 │   └── config.toml  # portable template → seed ~/.grok/config.toml
 └── antigravity/     # Antigravity CLI (agy) only
-    ├── agents/      # agy subagent adapters (tools + pointer to common/agents)
     └── mcp_config.json  # portable template → seed ~/.gemini/config/mcp_config.json
 ```
 
@@ -33,14 +26,12 @@ agent/
 
 | home 側 | source 側 |
 |------|--------|
-| `~/.claude/skills`, `~/.grok/skills` | `agent/common/skills` |
-| `~/.claude/agents`, `~/.grok/agents` | `agent/common/agents` |
-| `~/.claude/designs`, `~/.grok/designs` | `agent/common/designs` |
-| `~/.claude/hooks` | `agent/claude/hooks` |
+| `~/.grok/skills` | `agent/common/skills` |
+| `~/.grok/agents` | `agent/common/agents` |
+| `~/.grok/designs` | `agent/common/designs` |
 | `~/.codex/agents`, `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json` | `agent/codex/*` |
-| `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.claude/rules/GLOBAL.md` | `agent/common/rules/GLOBAL.md` |
+| `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` |
 | `~/.grok/hooks` | `agent/grok/hooks` |
-| `~/.gemini/config/agents` | `agent/antigravity/agents` |
 | `~/.agents/skills`, `~/.agents/agents`, `~/.agents/designs` | `agent/common/*` |
 | `~/.config/cd4a/config.json`, `~/.local/bin/cd4a` | `config/cd4a/config.json`, `agent/common/bin/cd4a` |
 
@@ -48,7 +39,6 @@ agent/
 
 | home側 | 初期コピー元 |
 |---|---|
-| `~/.claude/settings.json` | `agent/claude/settings.json` |
 | `~/.codex/config.toml` | `agent/codex/config.toml` |
 | `~/.grok/config.toml` | `agent/grok/config.toml` |
 | `~/.gemini/config/mcp_config.json` | `agent/antigravity/mcp_config.json` |
@@ -64,39 +54,14 @@ OrcaServerで公開モデルをプレートへ保存したり、フィラメン�
 
 agent-hubはRTX 5060 Ti（ComfyUI・video-desk常駐）とRTX 3060（moca-studio専有、`MOCA_STUDIO_GPU=10de:2544`）の2枚構成で、
 moca-studioの書き出し時にvideo-deskを止める必要はありません。
-video-deskの待機列の停止・再開・確認（userの号令やComfyUI直接検証・保守時の一時停止）は[video-desk-queue](common/skills/video-desk-queue/SKILL.md)にあります（単一GPU時の切換器リファレンスは[gpu-switch](common/skills/gpu-switch/SKILL.md)）。
+video-deskの待機列の停止・再開・確認（userの号令やComfyUI直接検証・保守時の一時停止）は[video-desk-queue](common/skills/video-desk-queue/SKILL.md)にあります。
 
 userに見せる動画・画像はagent-hubのdepot-serverへ入れ、URLを渡します。
 入れる物・入れない物と消してよい物は[depot](common/skills/depot/SKILL.md)にあります。
 
-## Claude Codeの指示ファイル
-
-共有規約は `~/.claude/rules/GLOBAL.md` から読み込みます。
-原本は `agent/common/rules/GLOBAL.md` で、Codex/Grokと共通です。
-`bin/install` は新しいリンクを確認してから、同じcheckoutを指す旧管理リンクを除去します。
-対象は `~/.claude/CLAUDE.md` と `~/.claude/GLOBAL.md` です。
-利用者の実ファイル・別リンク・他のrulesは保持します。
-新しいリンク先が競合した場合は、旧リンクを残して停止します。
-
-プロジェクト固有の指示は `AGENTS.md` だけに置き、Codex/Grokと共有します。
-Claude Code [2.1.277以降](https://github.com/anthropics/claude-code/releases/tag/v2.1.277)は、
-プロジェクト側に `CLAUDE.md` がなければ `AGENTS.md` を読みます。
-祖先を含め `CLAUDE.md`、`.claude/CLAUDE.md`、`CLAUDE.local.md` があると
-`AGENTS.md` は読まれないため、これらを作りません。
-既存の `CLAUDE.md` は内容を `AGENTS.md` へ移して削除します。
-ユーザー用rulesの読み込みとは別の仕組みで、`~/.claude/AGENTS.md` は読まれません。
-
-公式のnative installを更新するには `claude update` を実行します。
-更新直後の最初のセッションでは、まだ機能を利用できない場合があります。
-Bedrockやtelemetry無効などの一部セッションは2.1.281未満では読めません。
-新規セッションの `/memory` に `AGENTS.md` が出ることで確認できます。
-詳細は[公式のAGENTS.md仕様](https://code.claude.com/docs/en/memory#agentsmd)を参照してください。
-
-AGENTS.md用の追加設定は、既定のフォールバックが使える環境では不要です。
-
 ## Antigravity CLI（agy）
 
-agyは共有規約・スキル・MCP・サブエージェントを使って単独で開発とタスク処理を行う。
+agyは共有規約・スキル・MCP・組み込みサブエージェントを使って単独で開発とタスク処理を行う。
 導入は `bin/install-apps` の `install_agy`（[導入手順](../docs/utilities.md#antigravity-cli-agy)）、
 配線は `bin/install` が持つ。agyが読む場所は[公式のcustomization discovery](https://antigravity.google/docs/customization-discovery)に従う。
 
@@ -104,7 +69,6 @@ agyは共有規約・スキル・MCP・サブエージェントを使って単�
 | --- | --- | --- |
 | 共有規約 | `~/.gemini/AGENTS.md` | GLOBAL.mdへのlink。frontmatterの要らない常時のglobal rule |
 | skill | `~/.agents/skills` | 共通のlinkをそのまま読む |
-| agent | `~/.gemini/config/agents/*.md` | 共通定義を読ませるadapter |
 | MCP | `~/.gemini/config/mcp_config.json` | machine-localな登録。templateはobscuraだけ |
 
 ### 記憶
@@ -112,33 +76,25 @@ agyは共有規約・スキル・MCP・サブエージェントを使って単�
 全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と
 `knowledge-read` / `knowledge-deposit` を通じて Codex・agy・Grok 等で共有します。
 
-### agent
-
-共通定義（`common/agents/*.md`）を `~/.gemini/config/agents` へそのまま張ると、agyは起動できるが
-`tools` の無い定義に `run_command`・`write_file` を渡さない（1.5.17で実測）。
-そこでCodexの `agents/*.toml` と同じく、`antigravity/agents/` にtoolを宣言したadapterを置き、
-本文は共通定義を読ませるだけにする。共通定義にはagyのtool名を書かない。
-agyは綴りを誤ったtool名で固まることがあるので、adapterのtoolは実測した名前だけにする。
-
 ### MCP
 
-templateには接続先の要らないobscuraだけを入れる。task-server・todo-list・gpu-switchなどは
+templateには接続先の要らないobscuraだけを入れる。task-server・todo-list・video-deskなどは
 マシンごとに `agy mcp add <名前> <URL>` で登録し、URLをdotfilesへ入れない（[todo](common/skills/todo/SKILL.md)・
-[gpu-switch](common/skills/gpu-switch/SKILL.md)・[OrcaServer](orca-mcp.md)）。
+[video-desk-queue](common/skills/video-desk-queue/SKILL.md)・[OrcaServer](orca-mcp.md)）。
 remote MCPはStreamable HTTPだけを受け付ける。
 
 ### 委譲とレビュー
 
 agyからworkerを起動するときは、[herdr-worker](common/skills/herdr-worker/SKILL.md)で依頼元と同じ `agy` を使う。
 task-workの入口は[task-work](common/skills/task-work/SKILL.md)にある。
-`review --from agy` はCodex（GPT-6 Astra）にレビューさせる。
+`review --from agy` はCodex（GPT-6 Astra）に、`review --from codex` はagyにレビューさせる。
 
 ## 実行環境との連携
 
 agent の完了イベントは `~/.local/bin/emit-turn-end.sh` を呼ぶ。`MOCA_URL` が
 設定されているときは、MOCA へイベントの通知を依頼する。成功した turn を
 通知するのは、同じ herdr workspace のほかの agent がすべて done/idle に
-落ち着いたときだけである。claude↔codex のレビュー往復が、turn ごとではなく
+落ち着いたときだけである。複数 agent のレビュー往復が、turn ごとではなく
 最後に1回だけ完了通知を出すようにするためである。
 状態は Herdr の integration hook が Herdr へ報告する。Codex は
 完了に `notify` を使う。その通知 wrapper は subagent の rollout thread を
@@ -146,12 +102,12 @@ agent の完了イベントは `~/.local/bin/emit-turn-end.sh` を呼ぶ。`MOCA
 
 agent-talk は、人間がブラウザから Herdr 内の pane へメッセージ・キー・文字を送る
 HTTP daemon である。Herdr が agent と認識する CLI なら種類を問わず送れる。返答は、
-Codex・Claude Code では Herdr に報告された CLI の会話履歴から、それ以外（agy・Grok など）では
+Codex では Herdr に報告された CLI の会話履歴から、それ以外（agy・Grok など）では
 Herdr が保持する端末の出力から読む。対象・作業先・状態は Herdr から取得し、pane と agent の
 起動・終了・名前の変更も Herdr の API で行う。
 
-`bin/install` は Herdr が生成する Codex / Claude Code の状態報告 script を配布する。
-配置先は `~/.local/bin/herdr-<runtime>-agent-state.sh`。各 runtime の hook から呼ぶ。
+`bin/install` は Herdr が生成する Codex の状態報告 script を配布する。
+配置先は `~/.local/bin/herdr-codex-agent-state.sh`。Codex の hook から呼ぶ。
 agent-talk 用の lifecycle 登録、peer MCP、返信 CLI は使わない。
 旧 peer dispatcher・宛先 helper・Codex/Grok の旧 MCP 登録は再導入時に撤去する。
 
@@ -175,9 +131,9 @@ plugin は、`grok inspect` になお現れることがある。Grok は plugin 
 
 ## agent (`common/agents`)
 
-Claude Code と Grok が共有する役割定義である。Codex と agy は各自の adapter から同じ定義を読む。frontmatter は `name` /
+Grok が直接参照し、Codex は `agent/codex/agents/` の adapter から読む役割定義である。frontmatter は `name` /
 `description` だけを持つので、親の chat model を継承する (`model` の既定は
-`inherit`)。Claude 固有の `model` / `effort` / `tools` は意図的に省く。
+`inherit`)。特定 runtime 固有の `model` / `effort` / `tools` は意図的に省く。
 
 共通デザイン原本は[rust-svelte-template](https://github.com/miyabi-sunny-side/rust-svelte-template/blob/main/DESIGN.md)が持つ。
 設計の考え方と採用手順はknowledge、適用後の契約は各製品のroot DESIGN.mdが所有する。
@@ -190,7 +146,7 @@ UIの表示と操作は既存のdeliverレビューで確認する。
 ## 新しい skill を足す
 
 1. `agent/common/skills/<name>/SKILL.md` を作る
-2. 既存の symlink が、それを Claude Code・Codex・Grok へ届ける
+2. 既存の symlink が、それを Codex・Grok・agy へ届ける
 
 主な skill:
 
@@ -228,14 +184,14 @@ Webは `frontend-design`、Androidは `android-ui` → `android-ui-check`、Desk
 非UI変更ではUI skillを呼ばず、部分変更では関係する責務だけを使う。全件への多人数レビューや新しい承認段階は設けない。
 
 実装後のレビューは [change-review](common/skills/change-review/SKILL.md) で主担当が元の要求・実差分・検証結果をチェックリストに沿って照合する。
-別モデル・Claude Code・共通コマンド `review` は必須にせず、影響が大きい変更で必要なときだけ使う。
-Claude の編集ごとの一括テスト・build hooks は使わず、変更に必要な checks を
+別モデルや共通コマンド `review` は必須にせず、影響が大きい変更で必要なときだけ使う。
+編集ごとの一括テスト・build hooks は使わず、変更に必要な checks を
 担当がまとめて実行する。
 
 ## エージェント共通のテストゲート
 
 `agent-test hook` をPreToolUse / Stopへ登録する。
-登録先はCodexの `~/.codex/hooks.json` とClaude Codeのユーザー設定であり、各projectの `.git` は変更しない。
+登録先はCodexの `~/.codex/hooks.json` であり、各projectの `.git` は変更しない。
 `bin/install` が共通コマンドを `~/.local/bin/agent-test` に配置する。
 Codexがhookの信頼確認を求める場合は、ユーザーが `/hooks` で有効にする。
 
@@ -246,14 +202,10 @@ stage・検証・commitは別コマンドで実行し、部分stageの内容は�
 Stopは同じsessionで始めた検証を確認する。未完了の報告が必要なら `agent-test pause` を使い、
 未完了の内容と再開条件を報告する。pauseはコミットを許可しない。
 
-検証・commit・統合を終えたworktreeは、削除の直前にその中で `agent-test finish` を実行する。
+検証・commit・統合を終えたworktreeは、削除の直前にその中で `agent-test finish` を実行できる。
 現在の内容と合格記録が一致し、HEADが存在し、未commitの変更がない場合だけ記録を閉じる。
-finish後もworktreeが存在する間は内容の変化をStopで検出する。削除後は閉じた記録だけを検査対象から外す。
-同じsessionの記録がfinish・pauseのいずれでもないworktreeでは、直接の `git worktree remove` をPreToolUseで拒否する。
-拒否の理由には、そのworktreeでfinishしてから削除する手順を示す。
-未完了の欠損pathやGit例外は引き続き拒否する。finish前に削除した欠損pathでは、Stopが復旧手順を示す。
-検証して統合したcommitで `git worktree add --detach <path> <commit>` と作り直し、その中でfinishしてから削除する。
-state directoryの記録は手で書き換えない。閉じた記録で新しいcommitはできず、再開時は検証を通し直す。
+finish後もworktreeが存在する間は内容の変化をStopで検出する。
+検証通過済み（`passed` / `finished`）のworktreeは削除後にStop検査から外れ、検証未完了のまま削除された場合だけブロックする。
 finishはpushや統合の成功、削除後の内容を証明しない。それらはmerge手順で確認し、強制削除は使わない。
 
 これは通常の直接コマンドに対する作業ミス防止で、任意script内のcommitや別の実行経路を封じる境界ではない。
@@ -271,11 +223,10 @@ lint は編集した file の directory で動かす。yomiyasu 3 は作業 dire
 
 | runtime | 対象の編集 | 指摘の返却 |
 | --- | --- | --- |
-| Claude Code | `Write` / `Edit` / `MultiEdit` | `PostToolUse.additionalContext` |
 | Codex | `apply_patch` (code mode の nested call を含む) | `PostToolUse.additionalContext` |
 | Grok | `search_replace` | `~/.grok/logs/markdown-lint.log` のみ |
 
-Codex 0.153.4 と Claude Code 2.1.252 で、実編集から次のモデル入力への返却を確認した。
+Codex 0.153.4 で実編集から次のモデル入力への返却を確認した。
 Grok 1.0.13 は `PostToolUse` の出力本文を破棄するため、adapter が診断をログへ保存する。
 `GROK_HOME` 指定時はその配下の `logs/markdown-lint.log` を使う。
 指摘を編集担当モデルへ返す経路と、この構成で利用不可の `apply_patch` は未対応である。
@@ -287,8 +238,7 @@ Grok 1.0.13 は `PostToolUse` の出力本文を破棄するため、adapter が
 指摘は補助情報であり、文章の好みを承認待ちや検証完了の証明にしない。
 knowledge repository の形式 lint は秘密情報・非公開 host・リンク切れ・行数上限の検査を所有し、この hook からは呼ばない。
 
-`bin/install` は各 runtime の hooks directory をリンクする。既存の Claude settings は
-machine-local なので matcher の変更を `config-merge` で取り込む。Codex の新規・変更 hook は
+`bin/install` は各 runtime の hooks directory をリンクする。Codex の新規・変更 hook は
 `/hooks` で内容を確認して trust するまで実行されない。自動試験では、内容を検査済みの
 隔離 hook に限り `--dangerously-bypass-hook-trust` を使った。
 

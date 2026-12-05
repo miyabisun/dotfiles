@@ -21,7 +21,7 @@ description: >-
   linterとformatterで確かめていない差分をcommitしない。CIやpush後の検査に任せない。buildも通す。
 - UI実測はWebならfrontend-design、Androidならandroid-ui-check、Desktop（GPUI等）ならdesktop-uiへ渡す。
 
-Claude Code / Codex など `agent-test` hook が導入された環境では、対象repoで上の検証を `agent-test run -- <既存コマンドと引数>` で実行する。hook が無い環境では対象repoの既存コマンドを直接実行する。
+Codex など `agent-test` hook が導入された環境では、対象repoで上の検証を `agent-test run -- <既存コマンドと引数>` で実行する。hook が無い環境では対象repoの既存コマンドを直接実行する。
 stage・検証・commitは別コマンドにし、検証後に編集したら影響範囲を再検証する。
 空の成功コマンドで代用せず、必須検証とhookを迂回しない。各repoへのGit hook配布はしない。
 赤状態の途中作業は許すが、未通過でcommit・完了にしない。hook 環境で中断報告するなら `agent-test pause` を使う。

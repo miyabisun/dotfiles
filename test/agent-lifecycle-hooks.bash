@@ -26,27 +26,12 @@ printf '%s\n' '{"reason":"end_turn"}' \
     bash "$repo_root/agent/grok/hooks/stop-turn-end.sh"
 grep -Fx 'turn-end grok success' "$event_log" >/dev/null
 
-cat >"$fake_bin/turn-end-emitter" <<'TURN_END_EMITTER'
-#!/usr/bin/env bash
-printf 'turn-end %s\n' "$*" >>"$LIFECYCLE_TEST_LOG"
-TURN_END_EMITTER
-chmod +x "$fake_bin/turn-end-emitter"
-: >"$event_log"
-printf '%s\n' '{"hook_event_name":"Stop","session_id":"test"}' \
-  | HOME="$fake_home" LIFECYCLE_TEST_LOG="$event_log" \
-    TURN_END_EMITTER="$fake_bin/turn-end-emitter" \
-    bash "$repo_root/agent/claude/hooks/stop-turn-end.sh"
-grep -Fx 'turn-end claude success' "$event_log" >/dev/null
-
 # 一般の完了通知は残し、agent-talk lifecycle push は全 runtime から消す。
 # command は legacy root 直参照ではなく installer が張る安定リンク経由。
-jq -e '.hooks.Stop[0].hooks[0].command == "bash \"$HOME/.claude/hooks/stop-turn-end.sh\""' \
-  "$repo_root/agent/claude/settings.json" >/dev/null
 jq -e '.hooks.Stop[0].hooks[0].command == "./stop-turn-end.sh"' \
   "$repo_root/agent/grok/hooks/lifecycle.json" >/dev/null
 
 for hook_json in \
-  "$repo_root/agent/claude/settings.json" \
   "$repo_root/agent/codex/hooks.json" \
   "$repo_root/agent/grok/hooks/lifecycle.json"; do
   if jq -e '.. | strings | select(test("agent-talk.*(register|unregister|busy|turn-end)|register-agent-talk|unregister-agent-talk|agent-talk-busy"))' \

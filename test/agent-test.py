@@ -145,21 +145,28 @@ class AgentTest(unittest.TestCase):
         self.git("add", ".")
         self.assertEqual(self.hook(), {})
 
-    def test_removed_worktree_without_finish_still_blocks(self):
+    def test_removed_worktree_allows_passed_and_blocks_failed(self):
         main = self.repo
-        feature = self.root / "feature"
-        self.git("worktree", "add", "-b", "feature", str(feature))
-        self.repo = feature
+        passed = self.root / "passed"
+        self.git("worktree", "add", "-b", "passed", str(passed))
+        self.repo = passed
         self.assertEqual(self.run_tests().returncode, 0)
         self.repo = main
-        self.git("worktree", "remove", str(feature))
+        self.git("worktree", "remove", str(passed))
+        self.assertEqual(self.hook(stop=True), {})
+
+        failed = self.root / "failed"
+        self.git("worktree", "add", "-b", "failed", str(failed))
+        self.repo = failed
+        self.assertNotEqual(self.run_tests("assert False").returncode, 0)
+        self.repo = main
+        self.git("worktree", "remove", str(failed))
         result = self.hook(stop=True)
         self.assertEqual(result["decision"], "block")
-        self.assertIn("agent-test finish", result["reason"])
-        self.assertIn("git worktree add --detach", result["reason"])
+        self.assertNotIn("git worktree add --detach", result["reason"])
         self.assertNotIn("exit status", result["reason"])
 
-    def test_removing_unfinished_worktree_is_denied(self):
+    def test_worktree_remove_is_not_denied(self):
         main = self.repo
         feature = self.root / "feature"
         self.git("worktree", "add", "-b", "feature", str(feature))
@@ -168,22 +175,7 @@ class AgentTest(unittest.TestCase):
         self.repo = main
         for command in (f'git worktree remove "{feature}"', f'git -C "{main}" worktree remove ../feature',
                         f'cd "{self.root}" && git -C repo worktree remove --force ../feature'):
-            result = self.hook(command)["hookSpecificOutput"]
-            self.assertEqual(result["permissionDecision"], "deny", command)
-            self.assertIn("agent-test finish", result["permissionDecisionReason"])
-        self.assertEqual(self.hook(f'git worktree remove "{feature}"', session="other"), {})
-
-    def test_finished_paused_and_unrecorded_worktrees_can_be_removed(self):
-        main = self.repo
-        for name, close in (("finished", "finish"), ("paused", "pause"), ("unrecorded", None)):
-            worktree = self.root / name
-            self.git("worktree", "add", "-b", name, str(worktree))
-            if close:
-                self.repo = worktree
-                self.assertEqual(self.run_tests().returncode, 0)
-                self.assertEqual(self.invoke(close).returncode, 0)
-                self.repo = main
-            self.assertEqual(self.hook(f'git worktree remove "{worktree}"'), {}, name)
+            self.assertEqual(self.hook(command), {}, command)
 
     def test_git_c_and_cd_resolve_the_actual_repository(self):
         other = self.root / "other repo"
@@ -200,26 +192,26 @@ class AgentTest(unittest.TestCase):
         self.assertNotEqual(self.invoke("run", "--", "no-such-test-command").returncode, 0)
         self.assertEqual(self.hook(stop=True)["decision"], "block")
 
-    def test_registered_hooks_in_both_runtimes(self):
+    def test_registered_hooks_in_codex(self):
         home = self.root / "home"
         bindir = home / ".local/bin"
         bindir.mkdir(parents=True)
         (bindir / "agent-test").symlink_to(TOOL)
         self.run_tests("assert False")
-        for config in ("agent/codex/hooks.json", "agent/claude/settings.json"):
-            hooks = json.loads((TOOL.parents[3] / config).read_text())["hooks"]
-            for event in ("PreToolUse", "Stop"):
-                commands = [h["command"] for group in hooks.get(event, [])
-                            for h in group["hooks"] if "agent-test" in h["command"]]
-                self.assertEqual(len(commands), 1, (config, event))
-                result = subprocess.run(["bash", "-c", commands[0]], cwd=self.repo,
-                    env=dict(self.env, HOME=str(home)), text=True, capture_output=True,
-                    input=json.dumps(dict(hook_event_name=event, session_id="one",
-                        cwd=str(self.repo), tool_input=dict(command="git commit -m test"))))
-                self.assertEqual(result.returncode, 0, result.stderr)
-                value = json.loads(result.stdout)
-                self.assertEqual(value.get("decision") or value["hookSpecificOutput"]["permissionDecision"],
-                                 "block" if event == "Stop" else "deny")
+        config = "agent/codex/hooks.json"
+        hooks = json.loads((TOOL.parents[3] / config).read_text())["hooks"]
+        for event in ("PreToolUse", "Stop"):
+            commands = [h["command"] for group in hooks.get(event, [])
+                        for h in group["hooks"] if "agent-test" in h["command"]]
+            self.assertEqual(len(commands), 1, (config, event))
+            result = subprocess.run(["bash", "-c", commands[0]], cwd=self.repo,
+                env=dict(self.env, HOME=str(home)), text=True, capture_output=True,
+                input=json.dumps(dict(hook_event_name=event, session_id="one",
+                    cwd=str(self.repo), tool_input=dict(command="git commit -m test"))))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            value = json.loads(result.stdout)
+            self.assertEqual(value.get("decision") or value["hookSpecificOutput"]["permissionDecision"],
+                             "block" if event == "Stop" else "deny")
 
 
 if __name__ == "__main__":

@@ -5,7 +5,6 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 notifier_source="$repo_root/agent/common/bin/notify-file-permission.sh"
 emitter_source="$repo_root/agent/common/bin/emit-turn-end.sh"
-claude_wait_hook="$repo_root/agent/claude/hooks/notify-waiting.sh"
 
 test_root="$(mktemp -d)"
 trap 'rm -rf "$test_root"' EXIT
@@ -58,20 +57,15 @@ cd "$test_root/project-alpha"
 grep -F 'project-alphaでファイル操作の許可が必要です' "$NOTIFY_TEST_CURL_LOG" >/dev/null
 test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 1
 
-# Claude's generic waiting hook announces independently (the tmux dedupe
-# option left with the tmux backend). Completion notifies (the herdr pin is
-# empty here, so the quiescence gate fail-opens).
-printf '%s\n' '{"message":"permission prompt"}' | bash "$claude_wait_hook"
-test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 2
-grep -F 'claudeが確認を求めています' "$NOTIFY_TEST_CURL_LOG" >/dev/null
+# Completion notifies (the herdr pin is empty here, so the quiescence gate fail-opens).
 "$emitter" codex success
-test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 3
+test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 2
 grep -F 'project-alphaが完了しました' "$NOTIFY_TEST_CURL_LOG" >/dev/null
 
 # Missing MOCA configuration still succeeds without a notification.
 unset MOCA_URL
 "$notifier" codex
-test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 3
+test "$(wc -l <"$NOTIFY_TEST_CURL_LOG")" -eq 2
 
 # A failed destination degrades safely.
 export MOCA_URL='https://notify.invalid'

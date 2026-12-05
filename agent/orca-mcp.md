@@ -60,7 +60,7 @@ agyのremote MCPはStreamable HTTPだけを受け付けます。登録は`server
 
 新しいCodexセッションの`/mcp`で接続を確認し、`scad_models`で公開モデル、
 `filament_products`で製品が読めることを確認します。CLIの`mcp get`は登録の確認だけです。
-skillは既存の`~/.agents/skills`から読み込みます。Claude Code/Grokには同じskillを既存リンクで配布します。
+skillは既存の`~/.agents/skills`から読み込みます。Grokには同じskillを既存リンクで配布します。
 CodexのMCP登録は、それらのクライアントへ共有されません。各クライアントでも同じURLを登録してください。
 agyも同じ`~/.agents/skills`からskillを読みます。
 

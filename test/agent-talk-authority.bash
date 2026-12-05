@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# agent-talk の実配線を測る: Codex / Grok の MCP 設定、Claude の permission、
+# agent-talk の実配線を測る: Codex / Grok の MCP 設定、
 # 退役 hook と dispatcher が復活していないこと、そして exec-policy の実判定。
 # GLOBAL.md / SKILL.md / README.md の本文を grep する検査は持たない
 # (markdown の字面 grep は測る意味が無い — GLOBAL.md「テスト」)。
@@ -8,7 +8,6 @@
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-claude_settings="$repo_root/agent/claude/settings.json"
 codex_rules_template="$repo_root/agent/codex/rules/agent-talk.rules"
 runtime_installer="$repo_root/agent/common/bin/install-agent-runtime"
 test_root="$(mktemp -d)"
@@ -71,23 +70,6 @@ done
 assert_contains "$repo_root/agent/grok/hooks/stop-turn-end.sh" 'emit-turn-end.sh}" grok success'
 assert_absent "$repo_root/agent/common/bin/emit-turn-end.sh" 'turn-end'
 assert_absent "$repo_root/agent/common/bin/emit-turn-end.sh" 'current/agent-talk'
-
-python3 - "$claude_settings" <<'PY'
-import json
-import sys
-
-with open(sys.argv[1], encoding="utf-8") as handle:
-    settings = json.load(handle)
-
-allowed = settings["permissions"]["allow"]
-expected = {"Bash(~/.local/bin/notify-file-permission.sh:*)"}
-missing = expected.difference(allowed)
-if missing:
-    raise SystemExit(f"missing Claude permission entries: {sorted(missing)}")
-retired = [entry for entry in allowed if "agent-talk-peer" in entry]
-if retired:
-    raise SystemExit(f"retired dispatcher still allowed: {retired}")
-PY
 
 test -f "$codex_rules"
 assert_contains "$codex_rules_template" 'pattern = ["@NOTIFY_FILE_PERMISSION@"]'

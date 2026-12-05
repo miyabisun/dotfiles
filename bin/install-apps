@@ -420,7 +420,7 @@ install_rbw() {
 }
 
 # ---------------------------------------------------------------------------
-# Obscura — Rust headless browser with V8, used by Claude Code
+# Obscura — Rust headless browser with V8
 # Builds from source: not on crates.io, binaries differ per OS/arch.
 # First build compiles V8 (a few minutes); later builds are cached.
 # ---------------------------------------------------------------------------

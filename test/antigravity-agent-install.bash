@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Contract: bin/install wires Antigravity CLI (agy): the shared rules,
-# the agent adapters and a machine-local MCP config seed.
+# Contract: bin/install wires Antigravity CLI (agy): the shared rules
+# and a machine-local MCP config seed.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,11 +52,12 @@ fresh="$test_root/fresh"
 mkdir -p "$fresh"
 run_install "$fresh"
 assert_link "$fresh/.gemini/AGENTS.md" "agent/common/rules/GLOBAL.md"
-if [ -e "$fresh/.gemini/config/rules" ] || [ -L "$fresh/.gemini/config/rules" ]; then
-  echo "unexpected $fresh/.gemini/config/rules" >&2
-  exit 1
-fi
-assert_link "$fresh/.gemini/config/agents" "agent/antigravity/agents"
+for retired_dir in rules agents; do
+  if [ -e "$fresh/.gemini/config/$retired_dir" ] || [ -L "$fresh/.gemini/config/$retired_dir" ]; then
+    echo "unexpected $fresh/.gemini/config/$retired_dir" >&2
+    exit 1
+  fi
+done
 assert_seeded "$fresh"
 
 # 4. A second run changes nothing and succeeds.
@@ -83,21 +84,29 @@ kept_before="$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
 run_install "$kept"
 test "$kept_before" = "$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
 
-# 5. Retired symlink ~/.gemini/config/rules pointing to this checkout is removed,
-# while user-managed rules directories are preserved.
+# 5. Retired symlinks ~/.gemini/config/{rules,agents} pointing to this checkout
+# are removed, while user-managed directories are preserved.
 retired="$test_root/retired"
 mkdir -p "$retired/.gemini/config"
-ln -s "$repo_root/agent/antigravity/rules" "$retired/.gemini/config/rules"
+for retired_dir in rules agents; do
+  ln -s "$repo_root/agent/antigravity/$retired_dir" "$retired/.gemini/config/$retired_dir"
+done
 run_install "$retired"
-if [ -L "$retired/.gemini/config/rules" ] || [ -e "$retired/.gemini/config/rules" ]; then
-  echo "retired symlink $retired/.gemini/config/rules was not removed" >&2
-  exit 1
-fi
+for retired_dir in rules agents; do
+  if [ -L "$retired/.gemini/config/$retired_dir" ] || [ -e "$retired/.gemini/config/$retired_dir" ]; then
+    echo "retired symlink $retired/.gemini/config/$retired_dir was not removed" >&2
+    exit 1
+  fi
+done
 
 custom="$test_root/custom"
-mkdir -p "$custom/.gemini/config/rules"
-printf 'custom\n' >"$custom/.gemini/config/rules/custom.md"
+for retired_dir in rules agents; do
+  mkdir -p "$custom/.gemini/config/$retired_dir"
+  printf 'custom\n' >"$custom/.gemini/config/$retired_dir/custom.md"
+done
 run_install "$custom"
-test -f "$custom/.gemini/config/rules/custom.md"
+for retired_dir in rules agents; do
+  test -f "$custom/.gemini/config/$retired_dir/custom.md"
+done
 
 echo 'antigravity agent install test: pass'

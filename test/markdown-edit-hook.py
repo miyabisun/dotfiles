@@ -115,11 +115,9 @@ sys.exit(int(os.environ["LINT_STATUS"]))
             self.assertIn("未実行", (Path(tmp) / "logs/markdown-lint.log").read_text())
 
     def test_each_runtime_wires_an_existing_hook_script(self):
-        claude = json.loads((ROOT / "agent/claude/settings.json").read_text())
         codex = json.loads((ROOT / "agent/codex/hooks.json").read_text())
         grok = json.loads((ROOT / "agent/grok/hooks/markdown.json").read_text())
         wired = {
-            "claude": [h["command"] for e in claude["hooks"]["PostToolUse"] for h in e["hooks"]],
             "codex": [h["command"] for e in codex["hooks"]["PostToolUse"] for h in e["hooks"]],
             "grok": [h["command"] for e in grok["hooks"]["PostToolUse"] for h in e["hooks"]],
         }

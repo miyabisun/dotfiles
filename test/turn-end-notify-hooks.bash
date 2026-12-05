@@ -11,11 +11,10 @@ trap 'rm -rf "$test_root"' EXIT
 fake_home="$test_root/home"
 fake_bin="$test_root/bin"
 event_log="$test_root/events.log"
-mkdir -p "$fake_home/.codex/sessions" "$fake_home/.claude" \
+mkdir -p "$fake_home/.codex/sessions" \
   "$fake_home/.grok/sessions" "$fake_home/.local/bin" "$fake_bin"
 ln -s "$repo_root/agent/codex/hooks/notify-turn-end.sh" \
   "$fake_home/.local/bin/notify-turn-end.sh"
-ln -s "$repo_root/agent/claude/hooks" "$fake_home/.claude/hooks"
 ln -s "$repo_root/agent/grok/hooks" "$fake_home/.grok/hooks"
 
 cat >"$fake_bin/emitter" <<'EMITTER'
@@ -44,12 +43,6 @@ run_codex() {
     bash "$fake_home/.local/bin/notify-turn-end.sh" "$1"
 }
 
-run_claude() {
-  HOME="$fake_home" TURN_END_EMITTER="$fake_bin/emitter" \
-    TURN_END_TEST_LOG="$event_log" \
-    bash "$fake_home/.claude/hooks/stop-turn-end.sh" <<<"$1"
-}
-
 run_grok() {
   HOME="$fake_home" TURN_END_EMITTER="$fake_bin/emitter" \
     TURN_END_TEST_LOG="$event_log" \
@@ -72,15 +65,6 @@ assert_silent 'Codex subagent announced completion'
 : >"$event_log"
 run_codex 'not-json'
 assert_event 'codex success'
-
-# Claude: Stop always announces.
-: >"$event_log"
-run_claude '{"hook_event_name":"Stop","transcript_path":"/nonexistent"}'
-assert_event 'claude success'
-
-: >"$event_log"
-run_claude 'not-json'
-assert_event 'claude success'
 
 # Grok: only end_turn announces; session-end Stops stay silent.
 : >"$event_log"

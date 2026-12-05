@@ -1,7 +1,7 @@
 ---
 name: agent-talk
 description: >-
-  agent-talk のブラウザから Herdr 内の agent（Codex・Claude Code・Antigravity CLI など、
+  agent-talk のブラウザから Herdr 内の agent（Codex・Antigravity CLI など、
   種類を問わない）へ届いた人間の指示を扱い、そのセッションで作業を続け、返答・進捗・
   完了報告を返す。
 ---
@@ -19,7 +19,7 @@ agent-talk は、人間が Tailscale/HTTPS 経由で Herdr 内の pane へメッ
 返答・進捗・完了報告は、このセッションの通常の応答へ書く。専用の返信コマンドや
 別の記録への転記は要らない。人が返答を読む場所は CLI によって違う。
 
-- Codex・Claude Code（Herdr に会話の記録が報告されている時）: ブラウザの「会話」が
+- Codex（Herdr に会話の記録が報告されている時）: ブラウザの「会話」が
   CLI の会話履歴を読む。
 - それ以外（Antigravity CLI・Grok など）: 「会話」は Herdr が保持する端末の出力である。
   人は画面の行をそのまま遡って読む。

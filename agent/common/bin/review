@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-model review: agy/Claude -> GPT-6 Astra (Codex), Codex -> Claude Fable 5.1.
+"""Cross-model review: agy -> GPT-6 Astra (Codex), Codex -> Antigravity CLI (agy).
 
 --schema retains the legacy Codex prompt/log/exit-code passthrough contract.
 --kind writes verbose logs to <result>.log; exit 0 means a valid report, NOT pass.
@@ -91,7 +91,7 @@ class Parser(argparse.ArgumentParser):
 def main():
     parser = Parser(description=__doc__)
     parser.add_argument("dir", type=Path)
-    parser.add_argument("--from", dest="caller", choices=["codex", "claude", "agy"], required=True)
+    parser.add_argument("--from", dest="caller", choices=["codex", "agy"], required=True)
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--schema", type=Path)
     mode.add_argument("--kind", choices=SCHEMAS)
@@ -109,9 +109,9 @@ def main():
         parser.error("schema and result must be different files")
     if not re.fullmatch(r"[1-9][0-9]*", args.timeout):
         parser.error("--timeout must be positive integer seconds")
-    backend = "codex" if args.caller in ("claude", "agy") else "claude"
-    if backend == "claude" and args.sandbox != "read-only":
-        parser.error("Claude reviews support read-only access only")
+    backend = "codex" if args.caller == "agy" else "agy"
+    if backend == "agy" and args.sandbox != "read-only":
+        parser.error("Antigravity reviews support read-only access only")
     # Never let a previous successful report survive a new execution failure.
     args.result.unlink(missing_ok=True)
     executable = shutil.which(os.environ.get(f"REVIEW_{backend.upper()}", backend))
@@ -132,33 +132,31 @@ def main():
                    "-c", 'approval_policy="never"', "-c", 'features.fast_mode=true',
                    "-c", 'service_tier="fast"', "-s", args.sandbox, "--color", "never",
                    "--output-schema", str(schema), "-o", str(args.result), "-"]
-        if backend == "claude":
-            command = [str(runner), args.timeout, executable, "-p",
-                       "--model", "claude-fable-5-1", "--effort", "high",
-                       "--output-format", "json", "--json-schema", schema.read_text(),
-                       "--safe-mode", "--strict-mcp-config", "--no-session-persistence",
-                       "--tools", "Read,Glob,Grep", "--allowedTools", "Read,Glob,Grep",
-                       "--permission-mode", "dontAsk"]
+        if backend == "agy":
+            command = [str(runner), args.timeout, executable,
+                       "--sandbox", "--disable-slash-commands", "--effort", "high",
+                       "--output-format", "json", "--json-schema", str(schema),
+                       "-p", prompt.decode(errors="replace")]
         if not args.kind and backend == "codex":
             return subprocess.run(command, input=prompt, stdout=sys.stderr).returncode
         log_path = Path(str(args.result) + ".log")
-        output_path = Path(tmp) / "claude.json"
+        output_path = Path(tmp) / "agy.json"
         with log_path.open("wb") as log, output_path.open("wb") as output:
-            status = subprocess.run(command, input=prompt,
-                                    cwd=args.dir if backend == "claude" else None,
-                                    stdout=output if backend == "claude" else log,
+            status = subprocess.run(command, input=None if backend == "agy" else prompt,
+                                    cwd=args.dir if backend == "agy" else None,
+                                    stdout=output if backend == "agy" else log,
                                     stderr=log).returncode
-        if backend == "claude":
+        if backend == "agy":
             with log_path.open("ab") as log:
                 log.write(output_path.read_bytes())
         try:
             if status:
                 raise ValueError(f"execution failed (exit {status})")
-            if backend == "claude":
+            if backend == "agy":
                 envelope = json.loads(output_path.read_text())
-                if (not isinstance(envelope, dict) or envelope.get("is_error") is not False
-                        or envelope.get("subtype") != "success" or "structured_output" not in envelope):
-                    raise ValueError("Claude did not return successful structured output")
+                if (not isinstance(envelope, dict) or envelope.get("status") != "SUCCESS"
+                        or "structured_output" not in envelope):
+                    raise ValueError("Antigravity did not return successful structured output")
                 report = envelope["structured_output"]
             else:
                 report = json.loads(args.result.read_text())
@@ -169,7 +167,7 @@ def main():
             if args.kind == "recheck" and report["verdict"] == "pass":
                 if any(not item["resolved"] for item in report["items"]):
                     raise ValueError("pass contradicts unresolved findings")
-            if backend == "claude":
+            if backend == "agy":
                 args.result.write_text(json.dumps(report, ensure_ascii=False) + "\n")
         except (ValueError, OSError) as error:
             args.result.unlink(missing_ok=True)

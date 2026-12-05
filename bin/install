@@ -29,26 +29,22 @@ function local_config () {
   fi
 }
 
-# Publish the new entrance before removing links owned by this checkout.
-install_claude_rules() {
-  local source="$(pwd)/agent/common/rules/GLOBAL.md"
-  local destination="$HOME/.claude/rules/GLOBAL.md" old target
-  [ -f "$source" ] || return 1
-  mkdir -p "$HOME/.claude/rules" || return 1
-  if [ ! -e "$destination" ] && [ ! -L "$destination" ]; then
-    ln -s "$source" "$destination" || return 1
-  fi
-  if [ ! -L "$destination" ] || [ "$(readlink "$destination")" != "$source" ]; then
-    echo "Preserving existing Claude rules at $destination; old entrances were not removed." >&2
-    return 1
-  fi
-  for old in CLAUDE.md GLOBAL.md; do
-    case "$old" in
-      CLAUDE.md) target="$(pwd)/agent/claude/CLAUDE.md" ;;
-      GLOBAL.md) target="$source" ;;
-    esac
-    if [ -L "$HOME/.claude/$old" ] && [ "$(readlink "$HOME/.claude/$old")" = "$target" ]; then
-      unlink "$HOME/.claude/$old" || return 1
+# Remove retired ~/.claude symlinks that still point into this checkout,
+# preserving user-owned files and links elsewhere.
+cleanup_retired_claude_links() {
+  local rel target link_path
+  for rel in \
+    "skills:agent/common/skills" \
+    "agents:agent/common/agents" \
+    "designs:agent/common/designs" \
+    "hooks:agent/claude/hooks" \
+    "rules/GLOBAL.md:agent/common/rules/GLOBAL.md" \
+    "CLAUDE.md:agent/claude/CLAUDE.md" \
+    "GLOBAL.md:agent/common/rules/GLOBAL.md"; do
+    link_path="$HOME/.claude/${rel%%:*}"
+    target="$(pwd)/${rel#*:}"
+    if [ -L "$link_path" ] && [ "$(readlink "$link_path")" = "$target" ]; then
+      unlink "$link_path" || return 1
     fi
   done
 }
@@ -70,13 +66,7 @@ link "config/git" "$HOME/.config"
 link "config/nvim" "$HOME/.config"
 link "config/tmux" "$HOME/.config"
 
-mkdir -p "$HOME/.claude"
-install_claude_rules || exit 1
-link "agent/common/skills" "$HOME/.claude"
-link "agent/common/agents" "$HOME/.claude"
-link "agent/common/designs" "$HOME/.claude"
-link "agent/claude/hooks" "$HOME/.claude"
-local_config "$HOME/.claude/settings.json" "$(pwd)/agent/claude/settings.json"
+cleanup_retired_claude_links || exit 1
 
 # herdr: ~/.config/herdr はランタイム実ディレクトリ (sock/log/session) のため
 # dir ごとではなく config.toml だけをファイル単位で張る
@@ -136,17 +126,17 @@ remove_peer_mcp "$HOME/.codex/config.toml" || exit 1
 remove_peer_mcp "$HOME/.grok/config.toml" || exit 1
 
 # Antigravity CLI (agy): ~/.gemini/AGENTS.md is a global rule without
-# frontmatter, so the shared rules link there like Codex/Grok. Agent adapters
-# live in agent/antigravity; skills reach agy through ~/.agents/skills below.
-# mcp_config.json is machine-local; agy's first run leaves it empty, which
-# counts as not seeded yet.
+# frontmatter, so the shared rules link there like Codex/Grok. Skills reach
+# agy through ~/.agents/skills below. mcp_config.json is machine-local; agy's
+# first run leaves it empty, which counts as not seeded yet.
 mkdir -p "$HOME/.gemini/config"
 link "agent/common/rules/GLOBAL.md" "$HOME/.gemini/AGENTS.md"
-if [ -L "$HOME/.gemini/config/rules" ] \
-  && [ "$(readlink "$HOME/.gemini/config/rules")" = "$(pwd)/agent/antigravity/rules" ]; then
-  unlink "$HOME/.gemini/config/rules" || exit 1
-fi
-link "agent/antigravity/agents" "$HOME/.gemini/config"
+for retired in rules agents; do
+  if [ -L "$HOME/.gemini/config/$retired" ] \
+    && [ "$(readlink "$HOME/.gemini/config/$retired")" = "$(pwd)/agent/antigravity/$retired" ]; then
+    unlink "$HOME/.gemini/config/$retired" || exit 1
+  fi
+done
 gemini_mcp="$HOME/.gemini/config/mcp_config.json"
 if [ -f "$gemini_mcp" ] && [ ! -L "$gemini_mcp" ] && [ ! -s "$gemini_mcp" ]; then
   rm -f "$gemini_mcp" || exit 1

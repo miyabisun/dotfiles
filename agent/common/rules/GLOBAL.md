@@ -42,7 +42,7 @@
 
 ## 共有メモリ（`$KNOWLEDGE_REPO/MEMORY.md`）
 
-Claude Code・Codex・Gemini（Antigravity）・Grok の全エージェントが同じ規範と地雷を共有するため、
+Codex・Gemini（Antigravity）・Grok の全エージェントが同じ規範と地雷を共有するため、
 `$KNOWLEDGE_REPO` を唯一の長期記憶にする。
 
 - 作業開始時と対象 repo 切替時に `$KNOWLEDGE_REPO/MEMORY.md` を読む。
