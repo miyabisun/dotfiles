@@ -97,7 +97,7 @@ AGENTS.md用の追加設定は、既定のフォールバックが使える環�
 
 ## Antigravity CLI（agy）
 
-agyにはtask-serverの読み書きと、Claude Codeへの実装の委譲を任せる。
+agyは共有規約・スキル・MCP・サブエージェントを使って単独で開発とタスク処理を行う。
 導入は `bin/install-apps` の `install_agy`（[導入手順](../docs/utilities.md#antigravity-cli-agy)）、
 配線は `bin/install` が持つ。agyが読む場所は[公式のcustomization discovery](https://antigravity.google/docs/customization-discovery)に従う。
 
@@ -138,9 +138,9 @@ remote MCPはStreamable HTTPだけを受け付ける。
 
 ### 委譲とレビュー
 
-agyから実装を頼むときは、[herdr-worker](common/skills/herdr-worker/SKILL.md)でClaude Codeのworkerを起動する。
+agyからworkerを起動するときは、[herdr-worker](common/skills/herdr-worker/SKILL.md)で依頼元と同じ `agy` を使う。
 task-workの入口は[task-work](common/skills/task-work/SKILL.md)にある。
-`review --from agy` はCodexからと同じく、Claudeにレビューさせる。
+`review --from agy` はCodex（GPT-6 Astra）にレビューさせる。
 
 ### 扱わない物
 

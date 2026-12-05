@@ -10,11 +10,9 @@ description: >-
 task-server（MCP: `task_list` / `task_get` / `task_search` / `task_move` / `task_append`）上のタスクを成果まで進める。
 agent-hub の対話型エージェントへ `/goal` で全件の完了を頼んで始める。
 
-- Claude Code: `/goal task-serverのタスクを全て完了させてください`
 - Codex: `/goal $task-work を使ってtask-serverのタスクを全てこなして`
 - agy: `/goal task-work skillに従ってtask-serverのタスクを全て完了させてください`
 
-agy は配車係を務め、worker は [herdr-worker](../herdr-worker/SKILL.md) で Claude Code を起動する。
 user による実行依頼は commit・push・merge と、リリース対象 repo での `bump-tag patch` を含む。
 
 ## 配車（全件モード）

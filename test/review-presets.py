@@ -161,16 +161,10 @@ class ClaudePresets(ReviewPresets):
         self.assertEqual(json.loads(self.capture.read_text())["prompt"], "custom task")
 
 
-class AgyPresets(ClaudePresets):
-    """agy has no review CLI of its own to pair with, so it asks Claude like Codex does."""
+class AgyPresets(ReviewPresets):
+    """agy routes cross-model review to Codex."""
     caller = "agy"
-
-    def test_rejects_workspace_write(self):
-        run = subprocess.run([str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
-                              "--result", str(self.result), "--sandbox", "workspace-write"],
-                             input="task", text=True, capture_output=True, env=self.env)
-        self.assertEqual(run.returncode, 2)
-        self.assertFalse(self.capture.exists())
+    backend = "codex"
 
 
 if __name__ == "__main__":

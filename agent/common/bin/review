@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cross-model review: Codex/agy -> Claude Fable 5.1, Claude -> GPT-6 Astra.
+"""Cross-model review: agy/Claude -> GPT-6 Astra (Codex), Codex -> Claude Fable 5.1.
 
 --schema retains the legacy Codex prompt/log/exit-code passthrough contract.
 --kind writes verbose logs to <result>.log; exit 0 means a valid report, NOT pass.
@@ -109,7 +109,7 @@ def main():
         parser.error("schema and result must be different files")
     if not re.fullmatch(r"[1-9][0-9]*", args.timeout):
         parser.error("--timeout must be positive integer seconds")
-    backend = "codex" if args.caller == "claude" else "claude"
+    backend = "codex" if args.caller in ("claude", "agy") else "claude"
     if backend == "claude" and args.sandbox != "read-only":
         parser.error("Claude reviews support read-only access only")
     # Never let a previous successful report survive a new execution failure.
