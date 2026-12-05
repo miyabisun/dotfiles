@@ -25,7 +25,6 @@ agent/
 │   ├── hooks/       # lifecycle + guards (JSON + shell adapters)
 │   └── config.toml  # portable template → seed ~/.grok/config.toml
 └── antigravity/     # Antigravity CLI (agy) only
-    ├── rules/       # agy-only global rules (language, Claude Code memory)
     ├── agents/      # agy subagent adapters (tools + pointer to common/agents)
     └── mcp_config.json  # portable template → seed ~/.gemini/config/mcp_config.json
 ```
@@ -41,7 +40,7 @@ agent/
 | `~/.codex/agents`, `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json` | `agent/codex/*` |
 | `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/AGENTS.md`, `~/.claude/rules/GLOBAL.md` | `agent/common/rules/GLOBAL.md` |
 | `~/.grok/hooks` | `agent/grok/hooks` |
-| `~/.gemini/config/rules`, `~/.gemini/config/agents` | `agent/antigravity/*` |
+| `~/.gemini/config/agents` | `agent/antigravity/agents` |
 | `~/.agents/skills`, `~/.agents/agents`, `~/.agents/designs` | `agent/common/*` |
 | `~/.config/cd4a/config.json`, `~/.local/bin/cd4a` | `config/cd4a/config.json`, `agent/common/bin/cd4a` |
 
@@ -104,22 +103,14 @@ agyは共有規約・スキル・MCP・サブエージェントを使って単�
 | 届ける物 | agyが読む場所 | 中身 |
 | --- | --- | --- |
 | 共有規約 | `~/.gemini/AGENTS.md` | GLOBAL.mdへのlink。frontmatterの要らない常時のglobal rule |
-| agy専用の規約 | `~/.gemini/config/rules/*.md` | 応答言語と、Claude Codeの記憶の読み方。`trigger: always_on` |
 | skill | `~/.agents/skills` | 共通のlinkをそのまま読む |
 | agent | `~/.gemini/config/agents/*.md` | 共通定義を読ませるadapter |
 | MCP | `~/.gemini/config/mcp_config.json` | machine-localな登録。templateはobscuraだけ |
 
-`rules/` の各fileはfrontmatterに正しい `trigger` が無いとagyに読まれない。
-GLOBAL.mdには書かず、agyだけに要る指示をここに置く。
-
 ### 記憶
 
 全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と
-`knowledge-read` / `knowledge-deposit` を通じて Claude Code・Codex・agy・Grok で共有します。
-
-それに加えて agy は、既存の Claude Code ローカル記憶（`~/.claude/projects/<cwdの英数字以外を-にした名前>/memory/MEMORY.md`）も
-作業の始めに読み取り専用で参照できます。読み方は `rules/claude-memory.md` が持ち、記憶が無い場所ではそのまま動きます。
-記憶の中の Claude Code の道具名は agy の道具（`run_command`・`read_file`・`invoke_subagent` など）へ読み替えます。
+`knowledge-read` / `knowledge-deposit` を通じて Codex・agy・Grok 等で共有します。
 
 ### agent
 
@@ -141,19 +132,6 @@ remote MCPはStreamable HTTPだけを受け付ける。
 agyからworkerを起動するときは、[herdr-worker](common/skills/herdr-worker/SKILL.md)で依頼元と同じ `agy` を使う。
 task-workの入口は[task-work](common/skills/task-work/SKILL.md)にある。
 `review --from agy` はCodex（GPT-6 Astra）にレビューさせる。
-
-### 扱わない物
-
-権限（`permissions`・`toolPermission`）、hook（`~/.gemini/config/hooks.json`）、Herdrへの状態報告
-（`herdr integration install antigravity-cli`）は配らない。
-そのため `~/.gemini/antigravity-cli/settings.json` のtemplateも無い。
-agent-talkの手紙はHerdrの `agent.prompt` でagyへ届き、返答はHerdrが保持する端末の出力で読まれるため、
-agy側に配る物は共通の [agent-talk skill](common/skills/agent-talk/SKILL.md) だけで足りる。
-権限が要る確認は、その回だけの `agy --settings '<JSON>'` で渡す。
-
-Claude Codeの code-review・rust-analyzer-lsp・typescript-lsp に当たるpluginは、agyの公式marketplace
-（`antigravity-plugins-official`）に無い。partnerのCodeRabbit・Qodoは外部serviceのレビューで、
-`change-review`・`review` と重なるため入れない。
 
 ## 実行環境との連携
 

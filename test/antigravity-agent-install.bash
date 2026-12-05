@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Contract: bin/install wires Antigravity CLI (agy): the shared rules, the
-# agy-only rules, the agent adapters and a machine-local MCP config seed.
+# Contract: bin/install wires Antigravity CLI (agy): the shared rules,
+# the agent adapters and a machine-local MCP config seed.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -52,11 +52,12 @@ fresh="$test_root/fresh"
 mkdir -p "$fresh"
 run_install "$fresh"
 assert_link "$fresh/.gemini/AGENTS.md" "agent/common/rules/GLOBAL.md"
-assert_link "$fresh/.gemini/config/rules" "agent/antigravity/rules"
+if [ -e "$fresh/.gemini/config/rules" ] || [ -L "$fresh/.gemini/config/rules" ]; then
+  echo "unexpected $fresh/.gemini/config/rules" >&2
+  exit 1
+fi
 assert_link "$fresh/.gemini/config/agents" "agent/antigravity/agents"
 assert_seeded "$fresh"
-test ! -e "$fresh/.gemini/config/hooks.json"
-test ! -e "$fresh/.gemini/antigravity-cli/settings.json"
 
 # 4. A second run changes nothing and succeeds.
 before="$(snapshot "$fresh")"
@@ -81,5 +82,22 @@ printf '{"mcpServers":{"local":{"serverUrl":"http://example.invalid/mcp"}}}' \
 kept_before="$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
 run_install "$kept"
 test "$kept_before" = "$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
+
+# 5. Retired symlink ~/.gemini/config/rules pointing to this checkout is removed,
+# while user-managed rules directories are preserved.
+retired="$test_root/retired"
+mkdir -p "$retired/.gemini/config"
+ln -s "$repo_root/agent/antigravity/rules" "$retired/.gemini/config/rules"
+run_install "$retired"
+if [ -L "$retired/.gemini/config/rules" ] || [ -e "$retired/.gemini/config/rules" ]; then
+  echo "retired symlink $retired/.gemini/config/rules was not removed" >&2
+  exit 1
+fi
+
+custom="$test_root/custom"
+mkdir -p "$custom/.gemini/config/rules"
+printf 'custom\n' >"$custom/.gemini/config/rules/custom.md"
+run_install "$custom"
+test -f "$custom/.gemini/config/rules/custom.md"
 
 echo 'antigravity agent install test: pass'
