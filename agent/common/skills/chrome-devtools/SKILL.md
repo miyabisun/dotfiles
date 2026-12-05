@@ -10,7 +10,7 @@ description: >-
 
 `cd4a` ラッパー経由で `chrome-devtools-mcp` の CLI を使い、実画面の状態・エラー・性能・メモリを直接観測する。
 
-- 自動回帰テストの層分け（jsdom / Chrome for Testing + ChromeDriver 直列 1 本）は [GLOBAL.md](../../rules/GLOBAL.md) に従い維持する。本スキルは対話的なデバッグ・調査・a11y/性能/メモリ実測に使う。
+- 自動回帰テストの層分け（`happy-dom` / `chrome-headless-shell` 単一ブラウザ＋2〜4 Context 並列）は [GLOBAL.md](../../rules/GLOBAL.md) に従い維持する。本スキルは対話的なデバッグ・調査・a11y/性能/メモリ実測に使う。
 - 既定設定は `~/.config/cd4a/config.json`（`headless`・`isolated`・統計/CrUX 送信停止・`redactNetworkHeaders`・`idleTimeout: 15m`）が適用される。システム Chrome が無い環境では `cd4a` が `~/.cache/chrome-for-testing/` から最新版を自動検出して daemon を起動する。
 - 速度重視で MCP サーバーを一時接続する場合も、`--headless --isolated --no-usage-statistics --no-performance-crux --redactNetworkHeaders` を必ず付ける。
 

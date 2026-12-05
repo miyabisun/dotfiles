@@ -85,14 +85,13 @@ stub を用意して隔離して観測できる範囲 (script・hooks・installe
 
 ## ツール
 
-- **Web 画面の試験**: 配置・座標・実際の色・本物の再生を測らない試験は、
-  jsdom (browser を起こさない層) に書く。event は試験から発火する。
-  browser の engine が要る試験だけを **Chromium** (版を固定した Chrome for
-  Testing の headless shell) で流す。操縦は ChromeDriver (W3C WebDriver) へ、
-  repository の言葉から HTTP で直に行う。browser は 1 つにして、試験は
-  順に流す。並べて流す仕組みを前提にしない。
-- **Playwright は新しく足さない**。試験を動かす道具の主記憶が browser 本体
-  より大きかったうえ、操縦は規格の口 (WebDriver) で足りるためである。
-  今ある Playwright の試験は repository ごとに移すまでそのまま使ってよい。
-- **Obscura** はスクレイピングと対話的確認向けで、アサーション駆動の試験
-  向けではない。CDP にリクエスト介入と title 報告が無いためである。
+- **Web 画面のテスト層分け**: 3 層で役割を分ける。
+  - **純粋ロジック**: 計算・パース・API・状態変換は `cargo test` や `vitest`（`node` 環境）で検証する。
+  - **DOM 結合（ブラウザなし）**: 配置・実座標・実配色・実メディア再生を測らない画面テストは `vitest` + **`happy-dom`** に書く（互換問題が出るテストファイルのみ `// @vitest-environment jsdom` を個別指定する）。Svelte 5 + `@testing-library/dom` では `vmForks` / `vmThreads` を使わない。
+  - **実ブラウザ E2E**: 本物のレンダリングエンジンが必要な項目（レスポンシブ横溢れ、明暗テーマの実配色、`boundingBox`、フォーカス可視性、`<video>`/`<img>` の実再生・デコード、実サーバー結合のクリティカルパス）だけを実ブラウザで検証する。
+- **実ブラウザ E2E の実行規約**
+  - バイナリはバージョン固定の **`chrome-headless-shell`**（Chrome for Testing）を使う。通常の Full Chrome バイナリや `--single-process` は使わない。
+  - **同時起動するブラウザは常に 1 つまで**とする。並列化は 1 つのブラウザ内で独立した `BrowserContext` を **2〜4 並列（上限 4）** で共有して行う。多ワーカーによる複数ブラウザ同時起動は禁止する。
+  - 駆動方式はリポジトリの性質で選ぶ。Rust 実バイナリ直結の統合テストは `chrome-headless-shell` への CDP（WebSocket）直結を推奨する（任意で `CHROME_CDP_URL` 接続にも対応できる）。Web UI 操作が厚い JS/TS テストは `@playwright/test`（`workers: 1` と `chrome-headless-shell` 指定が必須）または `playwright-core` による単一ブラウザ＋Context プールを使う。
+  - 詳細は `$KNOWLEDGE_REPO/rules/web-e2e-testing.md` に置く。
+- **対話的調査ツールとの分担**: **chrome-devtools (`cd4a`)** は対話的な DOM・CSS・a11y・性能・メモリ実測向け、**Obscura** はスクレイピングと対話的確認向けであり、どちらも自動回帰テストのランナーには使わない。
