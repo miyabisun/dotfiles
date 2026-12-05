@@ -31,7 +31,8 @@ return {
       -- Lua LS
       vim.lsp.enable("lua_ls")
 
-      -- Clojure LS
+      -- Clojure LS (native image defaults max heap to 80% of RAM)
+      vim.lsp.config("clojure_lsp", { cmd = { "clojure-lsp", "-Xmx4g" } })
       vim.lsp.enable("clojure_lsp")
 
       -- YAML LS

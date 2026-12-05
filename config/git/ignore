@@ -1,8 +1,9 @@
 .DS_Store
 *.sw?
 npm-debug.log
-.lsp/*
-.clj-kondo/*
+.lsp/
+.clj-kondo/
+.cpcache/
 
 .claude/
 .codex/
