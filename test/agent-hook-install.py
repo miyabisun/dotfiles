@@ -14,7 +14,11 @@ repo = Path(__file__).resolve().parents[1]
 with tempfile.TemporaryDirectory() as temp:
     home = Path(temp) / 'space home'
     home.mkdir()
-    env = dict(os.environ, HOME=str(home), PATH='/usr/bin:/bin', MOCA_URL='')
+    tool_bin = Path(temp) / 'tools'
+    tool_bin.mkdir()
+    (tool_bin / 'sheldon').write_text('#!/bin/sh\nexit 0\n')
+    (tool_bin / 'sheldon').chmod(0o755)
+    env = dict(os.environ, HOME=str(home), PATH=f'{tool_bin}:/usr/bin:/bin', MOCA_URL='')
     for key in ('HERDR_PANE_ID', 'HERDR_WORKSPACE_ID', 'TURN_END_EMITTER', 'CODEX_NOTIFY_EMITTER', 'CODEX_THREAD_ID'):
         env.pop(key, None)
 
@@ -23,69 +27,62 @@ with tempfile.TemporaryDirectory() as temp:
                        stdout=subprocess.DEVNULL, check=True)
 
     def launch_hooks():
-        for relative in ('.codex/hooks.json', '.grok/hooks/lifecycle.json'):
-            path = home / relative
-            data = json.loads(path.read_text())
-            for event, groups in data['hooks'].items():
-                for group in groups:
-                    for hook in group['hooks']:
-                        payload = {'hook_event_name': event, 'reason': 'end_turn',
-                                   'message': 'permission request',
-                                   'tool_input': {'command': 'git reset --hard'}}
-                        result = subprocess.run(['sh', '-c', hook['command']], input=json.dumps(payload),
-                                                text=True, capture_output=True, env=env,
-                                                cwd=path.parent, timeout=15)
-                        assert result.returncode == 0, (relative, event, result.stderr)
+        path = home / '.codex/hooks.json'
+        data = json.loads(path.read_text())
+        for event, groups in data['hooks'].items():
+            for group in groups:
+                for hook in group['hooks']:
+                    payload = {'hook_event_name': event, 'reason': 'end_turn',
+                               'message': 'permission request',
+                               'tool_input': {'command': 'git reset --hard'}}
+                    result = subprocess.run(['sh', '-c', hook['command']], input=json.dumps(payload),
+                                            text=True, capture_output=True, env=env,
+                                            cwd=path.parent, timeout=15)
+                    assert result.returncode == 0, (event, result.stderr)
         config = tomllib.loads((home / '.codex/config.toml').read_text())
         subprocess.run([str(home / '.local/bin' / config['notify'][0]),
                         json.dumps({'type': 'agent-turn-complete'})], env=env, check=True, timeout=15)
-        for runtime in ('codex', 'grok'):
-            config = tomllib.loads((home / f'.{runtime}/config.toml').read_text())
-            assert not {'agent_talk', 'agent-talk'} & config.get('mcp_servers', {}).keys()
+        assert not {'agent_talk', 'agent-talk', 'gpu_switch', 'gpu-switch'} & config.get('mcp_servers', {}).keys()
 
     install()
     launch_hooks()
 
     # Existing local settings must lose only the retired registrations.
-    for runtime, name in (('codex', 'agent_talk'), ('grok', 'agent-talk')):
-        path = home / f'.{runtime}/config.toml'
-        with path.open('a') as file:
-            file.write(f'\n[mcp_servers.{name}]\ncommand = "missing-peer"\n')
-            file.write(f'[mcp_servers.{name}.env]\nTOKEN = "retired"\n')
-            file.write('[mcp_servers.custom]\ncommand = "custom-mcp"\n')
-            file.write('[machine_local]\nauth = "keep"\n')
-            if runtime == 'codex':
-                file.write('[agents.designer]\nconfig_file = "agents/designer.toml"\n')
-                file.write('[agents.ui_checker]\nconfig_file = "agents/ui-checker.toml"\n')
-                for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
-                    key = f'{home}/.codex/hooks.json:{event}:0:0'
-                    file.write(f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{event}"\n')
-        path.chmod(0o600)
+    path = home / '.codex/config.toml'
+    with path.open('a') as file:
+        file.write('\n[mcp_servers.agent_talk]\ncommand = "missing-peer"\n')
+        file.write('[mcp_servers.agent_talk.env]\nTOKEN = "retired"\n')
+        file.write('[mcp_servers.gpu_switch]\nurl = "http://127.0.0.1:5019/mcp"\n')
+        file.write("[[skills.config]]\npath = '/keep/skill'\nenabled = false\n")
+        file.write("[mcp_servers.'gpu-switch']\nurl = 'http://127.0.0.1:5019/mcp'\n")
+        file.write('[mcp_servers.custom]\ncommand = "custom-mcp"\n')
+        file.write('[machine_local]\nauth = "keep"\n')
+        file.write('[agents.designer]\nconfig_file = "agents/designer.toml"\n')
+        file.write('[agents.ui_checker]\nconfig_file = "agents/ui-checker.toml"\n')
+        for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
+            key = f'{home}/.codex/hooks.json:{event}:0:0'
+            file.write(f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{event}"\n')
+    path.chmod(0o600)
     install()
     launch_hooks()
-    for runtime in ('codex', 'grok'):
-        path = home / f'.{runtime}/config.toml'
-        config = tomllib.loads(path.read_text())
-        assert config['machine_local']['auth'] == 'keep'
-        assert config['mcp_servers']['custom']['command'] == 'custom-mcp'
-        assert path.stat().st_mode & 0o777 == 0o600
-        if runtime == 'codex':
-            assert not {'designer', 'ui_checker'} & config.get('agents', {}).keys()
-            assert config['agents']['max_threads'] == 6
-            state = config['hooks']['state']
-            assert len(state) == 3
-            for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
-                assert state[f'{home}/.codex/hooks.json:{event}:0:0']['trusted_hash'] == event
-    snapshots = {p: p.read_bytes() for p in (home / '.codex/config.toml', home / '.grok/config.toml')}
+    config = tomllib.loads(path.read_text())
+    assert config['machine_local']['auth'] == 'keep'
+    assert config['mcp_servers']['custom']['command'] == 'custom-mcp'
+    assert config['skills']['config'] == [{'path': '/keep/skill', 'enabled': False}]
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert not {'designer', 'ui_checker'} & config.get('agents', {}).keys()
+    assert config['agents']['max_threads'] == 6
+    state = config['hooks']['state']
+    assert len(state) == 3
+    for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
+        assert state[f'{home}/.codex/hooks.json:{event}:0:0']['trusted_hash'] == event
+    snapshots = {path: path.read_bytes()}
     install()
     assert all(p.read_bytes() == content for p, content in snapshots.items())
     # Use the actual Herdr integration installer, not a fabricated hook fixture.
     herdr = shutil.which('herdr')
     assert herdr, 'Herdr must be installed to verify its distributed integration'
-    tool_bin = Path(temp) / 'tools'
-    tool_bin.mkdir()
     (tool_bin / 'herdr').symlink_to(herdr)
-    env['PATH'] = f'{tool_bin}:/usr/bin:/bin'
     stale_claude_reporter = home / '.local/bin/herdr-claude-agent-state.sh'
     stale_claude_reporter.write_text('#!/bin/sh\nexit 0\n')
     install()

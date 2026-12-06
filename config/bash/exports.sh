@@ -25,9 +25,8 @@ _prepend_path() {
 [ -d "$HOME/go/bin" ]             && _prepend_path "$HOME/go/bin"
 [ -d "$HOME/.bun/bin" ]           && _prepend_path "$HOME/.bun/bin"
 
-# repo 配下の bin/bw は、この file 自身の位置から repo root を導出して足す。
-# bash は BASH_SOURCE、zsh は %x prompt 展開 (bash が構文解析しないよう eval
-# で包む)。どちらでもなければ黙って skip する。
+# Add bin/bw relative to this file's location (BASH_SOURCE in bash, %x wrapped
+# in eval in zsh so bash does not parse zsh-specific parameter expansion).
 if [ -n "${BASH_SOURCE:-}" ]; then
   _dotfiles_self="${BASH_SOURCE}"
 elif [ -n "${ZSH_VERSION:-}" ]; then

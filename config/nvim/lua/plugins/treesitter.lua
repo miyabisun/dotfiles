@@ -18,7 +18,7 @@ return {
           "vimdoc",
           "query",
           "clojure",
-          "typescript", -- Add typescript parser
+          "typescript",
           "yaml",
           "javascript",
           "json",

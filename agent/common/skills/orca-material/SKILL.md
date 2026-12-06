@@ -7,7 +7,7 @@ description: >-
 
 # 製品・色・AMSを操作する
 
-OrcaServer MCPを使う。未接続なら[接続手順](../../../orca-mcp.md)を読む。
+OrcaServer MCPを使う。未接続なら[接続手順](../../../README.md#マシン固有の-http-mcp-登録)に従う。
 引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://github.com/miyabi-sunny-side/orca-server/blob/main/docs/mcp.md)で確認する。
 会話と`filament_products/product`で対象製品を特定し、必要な操作だけ行う。
 製品ID、色ID、設定ID、実機ID、slot IDを取り違えない。
@@ -23,7 +23,7 @@ OrcaServer MCPを使う。未接続なら[接続手順](../../../orca-mcp.md)を
 複数の製品・機種・slotが該当する場合は、会話で解決しない指定だけ確認する。
 授権済みの可逆操作に毎回確認を追加しない。
 保存後は`filament_product`または`ams_get/resolve`で結果を確認する。
-AMSの台帳上の割当を、実物の装填変更や印刷中の自動補充順の変更と報告しない。
+OrcaServer上の割当を、実物の装填変更や印刷中の自動補充順の変更と報告しない。
 
 入力拒否は未保存、通信断・timeoutは結果不明として区別する。
 不明時は対象を読み直し、保存済みの色・設定を重複作成しない。

@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """Cross-model review: agy -> GPT-6 Astra (Codex), Codex -> Antigravity CLI (agy).
 
---schema retains the legacy Codex prompt/log/exit-code passthrough contract.
---kind writes verbose logs to <result>.log; exit 0 means a valid report, NOT pass.
+Writes verbose logs to <result>.log; exit 0 means a valid report, NOT pass.
 """
 import argparse
 import json
@@ -92,21 +91,15 @@ def main():
     parser = Parser(description=__doc__)
     parser.add_argument("dir", type=Path)
     parser.add_argument("--from", dest="caller", choices=["codex", "agy"], required=True)
-    mode = parser.add_mutually_exclusive_group(required=True)
-    mode.add_argument("--schema", type=Path)
-    mode.add_argument("--kind", choices=SCHEMAS)
+    parser.add_argument("--kind", choices=SCHEMAS, required=True)
     parser.add_argument("--result", required=True, type=Path)
     parser.add_argument("--sandbox", choices=["read-only", "workspace-write"], default="read-only")
     parser.add_argument("--timeout", default="600", help="Timeout in seconds (default: %(default)s)")
     args = parser.parse_args()
     if not args.dir.is_dir():
         parser.error(f"not a directory: {args.dir}")
-    if args.schema and (not args.schema.is_file() or not os.access(args.schema, os.R_OK)):
-        parser.error(f"unreadable schema: {args.schema}")
     if not args.result.parent.is_dir() or args.result.is_dir():
         parser.error(f"invalid result path: {args.result}")
-    if args.schema and args.schema.resolve() == args.result.resolve():
-        parser.error("schema and result must be different files")
     if not re.fullmatch(r"[1-9][0-9]*", args.timeout):
         parser.error("--timeout must be positive integer seconds")
     backend = "codex" if args.caller == "agy" else "agy"
@@ -120,12 +113,9 @@ def main():
         print(f"review: {backend} or with-timeout not found", file=sys.stderr)
         return 127
     with tempfile.TemporaryDirectory(prefix="review-") as tmp:
-        schema = args.schema
-        prompt = sys.stdin.buffer.read()
-        if args.kind:
-            schema = Path(tmp) / "schema.json"
-            schema.write_text(json.dumps(SCHEMAS[args.kind]))
-            prompt = (COMMON_PROMPT + PROMPTS[args.kind] + "\n依頼・資料:\n").encode() + prompt
+        schema = Path(tmp) / "schema.json"
+        schema.write_text(json.dumps(SCHEMAS[args.kind]))
+        prompt = (COMMON_PROMPT + PROMPTS[args.kind] + "\n依頼・資料:\n").encode() + sys.stdin.buffer.read()
         command = [str(runner), args.timeout, executable, "exec", "--strict-config",
                    "--ignore-user-config", "--ephemeral", "-C", str(args.dir),
                    "-m", "gpt-6-astra", "-c", 'model_reasoning_effort="high"',
@@ -137,8 +127,6 @@ def main():
                        "--sandbox", "--disable-slash-commands", "--effort", "high",
                        "--output-format", "json", "--json-schema", str(schema),
                        "-p", prompt.decode(errors="replace")]
-        if not args.kind and backend == "codex":
-            return subprocess.run(command, input=prompt, stdout=sys.stderr).returncode
         log_path = Path(str(args.result) + ".log")
         output_path = Path(tmp) / "agy.json"
         with log_path.open("wb") as log, output_path.open("wb") as output:
@@ -160,8 +148,7 @@ def main():
                 report = envelope["structured_output"]
             else:
                 report = json.loads(args.result.read_text())
-            if args.kind:
-                validate(report, SCHEMAS[args.kind])
+            validate(report, SCHEMAS[args.kind])
             if args.kind in ("planning", "implementation") and report["verdict"] == "pass" and report["blocking"]:
                 raise ValueError("pass contradicts blocking findings")
             if args.kind == "recheck" and report["verdict"] == "pass":
@@ -176,8 +163,7 @@ def main():
                 log.seek(max(0, log_path.stat().st_size - 1600))
                 print(log.read().decode(errors="replace"), file=sys.stderr)
             return status if status > 0 else 1
-        verdict = report.get('verdict', 'result ready') if isinstance(report, dict) else 'result ready'
-        print(f"review: {verdict}; result: {args.result}; log: {log_path}",
+        print(f"review: {report['verdict']}; result: {args.result}; log: {log_path}",
               file=sys.stderr)
         return 0
 

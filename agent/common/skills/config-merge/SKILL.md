@@ -10,7 +10,7 @@ description: >-
 
 # config-merge
 
-agent harness の設定は、ファイルを闇雲に結合するのではなく意味で同期する。
+agent harness の設定はファイルを闇雲に結合せず、意味で同期する。
 portable な意図は dotfiles に置き、runtime やマシン固有の状態は live config に
 だけ置く。
 
@@ -55,8 +55,7 @@ runtime の状態**である。
 - 認証・credential・token・session の状態・履歴
 - マシンの path・デバイス固有のコマンド・host 固有の endpoint
 - Codex: `projects.*` / `tui.model_availability_nux.*` / `hooks.state.*`
-- agy: `serverUrl` (`url`) を持つ remote の `mcpServers.*` — 接続先はマシンごとに
-  登録し、dotfiles の template へ入れない
+- agy: `serverUrl` (`url`) を持つ remote の `mcpServers.*`（接続先はマシンごとに登録し、dotfiles の template へ入れない）
 
 secret や host 限定の値を含まないなら、次は portable の候補として扱う:
 
@@ -66,8 +65,8 @@ secret や host 限定の値を含まないなら、次は portable の候補と
 - agy: host に依らない `command` の `mcpServers.*` (例: `obscura mcp`)
 
 混在する table や object は field ごとに分類する。**key の順序が動いただけで
-値が同じものは差分として扱わない** — harness が書き戻すときに順序を並べ替える
-ことがある。静的な authorization header・bearer
+値が同じものは差分として扱わない**（harness が書き戻すときに順序を並べ替える
+ことがある）。静的な authorization header・bearer
 token・credential・秘密鍵・secret な環境変数の値は一切 promote しない。環境変数の
 名前それ自体は secret に当たらない。
 
@@ -82,18 +81,18 @@ token・credential・秘密鍵・secret な環境変数の値は一切 promote �
 - **conflict**: 両側で portable な値が異なる -> user の意図・config 履歴・
   周辺の変更から解決する
 
-conflict では、より新しい意図的な変更である証拠が明確な値を優先する。証拠が
+conflict ではより新しい意図的な変更である証拠が明確な値を優先する。証拠が
 不十分で、かつ振る舞いが実質的に変わるなら、その key については両ファイルとも
 変更しないまま conflict を報告する。安全に reconcile できる独立した項目に
 ついては問い合わせない。
 
 comment・順序・書式は保ったまま、正確な編集を加える。数個の値を変えるためだけに
-ファイル全体を serialize して置き換えない。**JSON でも同じである** — `jq` の
+ファイル全体を serialize して置き換えない。**JSON でも同じである**（`jq` の
 出力でファイルを丸ごと置き換えると key の順序が変わるので、読むのに使い、
-書くのは局所編集で行う。shared config で見つかった local 限定の状態は、
+書くのは局所編集で行う）。shared config で見つかった local 限定の状態は、
 live config に保持したうえで取り除く。
 
-reconcile 後は、portable な設定がすべて両ファイルで一致しているはずである。
+reconcile 後は portable な設定がすべて両ファイルで一致し、
 local 限定の設定は live file に残り、shared には無いはずである。
 
 ## 4. 検証する
@@ -107,7 +106,7 @@ local 限定の設定は live file に残り、shared には無いはずであ�
 4. secret や local 限定の table が shared の diff に入っていないことを確認する。
 5. live file が symlink ではなく、保持した local の状態を今も含むことを確認する。
 
-commit・pull・push・reset・restore・変更の破棄はしない。これらの操作には、
+commit・pull・push・reset・restore・変更の破棄はしない。これらの操作には
 user の明示的な意図が別途必要である。
 
 ## 出力

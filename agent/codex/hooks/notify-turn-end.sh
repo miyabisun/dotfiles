@@ -8,9 +8,7 @@ if [[ "${PAYLOAD}" =~ \"thread-id\"[[:space:]]*:[[:space:]]*\"([^\"]+)\" ]]; the
     THREAD_ID="${BASH_REMATCH[1]}"
 fi
 
-# is-subagent.sh は自分と同じディレクトリに居る。installer が
-# ~/.local/bin へ張る symlink 経由の起動でも repo 内の実体へ届くよう、
-# 自己位置は symlink を 1 段解決してから確定する (installer は絶対パスで張る)。
+# Resolve one symlink hop so invocations via ~/.local/bin reach sibling scripts.
 SELF_PATH="${BASH_SOURCE[0]}"
 if [[ -L "${SELF_PATH}" ]]; then
     SELF_PATH="$(readlink "${SELF_PATH}")"
@@ -25,5 +23,5 @@ if [[ -n "${THREAD_ID}" ]] \
     exit 0
 fi
 
-# 通知するかどうかの判断 (workspace 静穏ゲート) は emitter 側が行う。
+# Workspace quiescence gating belongs to emit-turn-end.sh.
 exec bash "${CODEX_NOTIFY_EMITTER:-${HOME}/.local/bin/emit-turn-end.sh}" codex success

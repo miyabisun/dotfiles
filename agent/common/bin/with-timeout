@@ -1,14 +1,10 @@
 #!/bin/bash
-# 実行を秒数で打ち切って走らせる。
-#
+# Run a command bounded by a wall-clock timeout in seconds:
 #   with-timeout <sec> <command> [args...]
 #
-# GNU coreutils の timeout(1) があればそれに委譲する。macOS には標準で
-# 入っていないので、Homebrew の gtimeout、どちらも無ければ macOS・Linux とも
-# 標準の perl へ落ちる。OS の差をここだけで吸収し、呼び出し側は分岐を持たない。
-#
-# 時間切れは timeout(1) の慣習どおり exit 124。ほかは子の exit code、signal で
-# 死んだなら 128+signal を返す。stdin / stdout / stderr は素通しする。
+# Delegates to GNU timeout(1) or Homebrew gtimeout(1) when available, falling
+# back to Perl on macOS/Linux. Returns 124 on timeout, 128+signal on signal
+# death, or the child's exit status; passes stdin/stdout/stderr through.
 set -euo pipefail
 
 die() {
@@ -30,13 +26,9 @@ done
 command -v -- perl >/dev/null 2>&1 \
     || die 'need timeout(1), gtimeout(1) or perl to bound the run'
 
-# 子を fork して alarm で TERM する。waitpid は alarm に割り込まれる (EINTR)
-# ので、子を回収できるまで呼び直す。
-#
-# 子は専用のプロセスグループへ入れ、時間切れではグループごと TERM する
-# (timeout(1) の既定と同じ)。直接の子だけを kill すると、子が起動した孫が
-# 出力 FD を握ったまま居座り、呼び出し側から見て打ち切れない。
-# setpgrp は親子の双方から呼ぶ — どちらが先に走っても取りこぼさない。
+# Place the child in its own process group (called from both parent and child to
+# avoid a race) and SIGTERM the entire group on alarm so grandchildren holding
+# output FDs cannot hang callers. Retry waitpid across EINTR.
 exec perl -e '
 use strict; use warnings; use Errno qw(EINTR);
 my $sec = shift @ARGV;

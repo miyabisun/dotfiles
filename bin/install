@@ -1,4 +1,6 @@
 #!/bin/bash
+set -euo pipefail
+
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$script_dir/../" || exit 1
 
@@ -11,12 +13,11 @@ function link () {
   fi
 }
 
-# machine-local config: the live file is an independent copy, never a symlink
+# Machine-local config: the live file is an independent copy, never a symlink
 # into the repo. The harness writes runtime state (model, session) back into it,
-# and that state is not dotfiles' to carry — `config-merge` syncs the portable
-# intent instead. Seed from the template when missing, migrate the legacy
-# dotfiles symlink once (preserving its contents), and never overwrite an
-# existing file.
+# and `config-merge` syncs portable intent instead. Seed from the template when
+# missing, migrate a legacy dotfiles symlink once (preserving its contents), and
+# never overwrite an existing file.
 function local_config () {
   local live="$1" source="$2" tmp
   if [ -L "$live" ] && [ "$(readlink "$live")" = "$source" ]; then
@@ -29,19 +30,26 @@ function local_config () {
   fi
 }
 
-# Remove retired ~/.claude symlinks that still point into this checkout,
-# preserving user-owned files and links elsewhere.
-cleanup_retired_claude_links() {
-  local rel target link_path
+# Remove symlinks under ~/.claude and ~/.grok that still point into this
+# checkout, preserving user-owned files and links elsewhere.
+cleanup_retired_agent_links() {
+  local base rel target link_path
   for rel in \
-    "skills:agent/common/skills" \
-    "agents:agent/common/agents" \
-    "designs:agent/common/designs" \
-    "hooks:agent/claude/hooks" \
-    "rules/GLOBAL.md:agent/common/rules/GLOBAL.md" \
-    "CLAUDE.md:agent/claude/CLAUDE.md" \
-    "GLOBAL.md:agent/common/rules/GLOBAL.md"; do
-    link_path="$HOME/.claude/${rel%%:*}"
+    ".claude/skills:agent/common/skills" \
+    ".claude/agents:agent/common/agents" \
+    ".claude/designs:agent/common/designs" \
+    ".claude/hooks:agent/claude/hooks" \
+    ".claude/rules/GLOBAL.md:agent/common/rules/GLOBAL.md" \
+    ".claude/CLAUDE.md:agent/claude/CLAUDE.md" \
+    ".claude/GLOBAL.md:agent/common/rules/GLOBAL.md" \
+    ".grok/hooks:agent/grok/hooks" \
+    ".grok/skills:agent/common/skills" \
+    ".grok/agents:agent/common/agents" \
+    ".grok/designs:agent/common/designs" \
+    ".grok/config.toml:agent/grok/config.toml" \
+    ".grok/AGENTS.md:agent/common/rules/GLOBAL.md"; do
+    base="${rel%%:*}"
+    link_path="$HOME/$base"
     target="$(pwd)/${rel#*:}"
     if [ -L "$link_path" ] && [ "$(readlink "$link_path")" = "$target" ]; then
       unlink "$link_path" || return 1
@@ -51,12 +59,10 @@ cleanup_retired_claude_links() {
 
 link ".editorconfig"
 
-# 主 checkout で commit / merge したら bin/install を再実行する (hooks/run-install)。
-# git checkout でない配置 (tar 展開など) では配線しない
+# Re-run bin/install on commit or merge in the main checkout (hooks/run-install).
 if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
   git config core.hooksPath hooks
 fi
-
 
 mkdir -p "$HOME/.ssh/conf.d"
 link "ssh/config" "$HOME/.ssh"
@@ -66,16 +72,13 @@ link "config/git" "$HOME/.config"
 link "config/nvim" "$HOME/.config"
 link "config/tmux" "$HOME/.config"
 
-cleanup_retired_claude_links || exit 1
+cleanup_retired_agent_links || exit 1
 
-# herdr: ~/.config/herdr はランタイム実ディレクトリ (sock/log/session) のため
-# dir ごとではなく config.toml だけをファイル単位で張る
+# ~/.config/herdr holds runtime state (socket/log/sessions); link only config.toml.
 mkdir -p "$HOME/.config/herdr"
 link "config/herdr/config.toml" "$HOME/.config/herdr"
-# chrome-devtools-mcp / cd4a CLI の共通設定 (headless・統計/CrUX 停止・idleTimeout)
 mkdir -p "$HOME/.config/cd4a"
 link "config/cd4a/config.json" "$HOME/.config/cd4a"
-# keys.command から呼ぶ並び替え helper (PATH 経由)
 mkdir -p "$HOME/.local/bin"
 link "config/herdr/bin/herdr-swap" "$HOME/.local/bin"
 
@@ -84,7 +87,6 @@ local_config "$HOME/.codex/config.toml" "$(pwd)/agent/codex/config.toml"
 
 link "agent/codex/ergo.config.toml" "$HOME/.codex"
 link "agent/codex/hooks.json" "$HOME/.codex"
-# hooks.json は ~/.codex/hooks/ の安定リンク経由で script を参照する
 link "agent/codex/hooks" "$HOME/.codex"
 link "agent/codex/herdr-agent-state.sh" "$HOME/.codex"
 link "agent/common/rules/GLOBAL.md" "$HOME/.codex/AGENTS.md"
@@ -93,31 +95,16 @@ if [ -L "$HOME/.codex/agents" ] && [ "$(readlink "$HOME/.codex/agents")" = "$(pw
 fi
 agent/common/bin/install-agent-runtime || exit 1
 
-# Grok: config.toml is machine-local (auth/marketplace/runtime stay out of the
-# repo). Seed from the portable template when missing; never overwrite an
-# existing file. Hooks/skills/rules are pure symlinks.
-mkdir -p "$HOME/.grok"
-local_config "$HOME/.grok/config.toml" "$(pwd)/agent/grok/config.toml"
-link "agent/grok/hooks" "$HOME/.grok"
-link "agent/common/skills" "$HOME/.grok"
-link "agent/common/rules/GLOBAL.md" "$HOME/.grok/AGENTS.md"
-for retired in agents designs; do
-  if [ -L "$HOME/.grok/$retired" ] && [ "$(readlink "$HOME/.grok/$retired")" = "$(pwd)/agent/common/$retired" ]; then
-    unlink "$HOME/.grok/$retired" || exit 1
-  fi
-done
-
-# Retire the old peer MCP and obsolete UI role tables in existing machine-local
-# configs. Keep unrelated tables (including auth, other MCPs and hook trust)
-# byte-for-byte intact.
+# Strip retired MCP and role tables from existing machine-local TOML configs
+# while keeping unrelated tables byte-for-byte intact.
 remove_retired_tables() {
   local cfg="$1" cfg_tmp
   [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
   cfg_tmp="$(mktemp "${cfg}.XXXXXX")" || return 1
   cp -p "$cfg" "$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
   awk '
-    /^[[:space:]]*\[[^]]+\][[:space:]]*(#.*)?$/ {
-      skip = ($0 ~ /^[[:space:]]*\[(mcp_servers\.["]?(agent_talk|agent-talk)["]?(\.[^]]+)?|agents\.["]?(designer|ui_checker)["]?(\.[^]]+)?)\][[:space:]]*(#.*)?$/)
+    /^[[:space:]]*(\[\[[^]]+\]\]|\[[^][]+\])[[:space:]]*(#.*)?$/ {
+      skip = ($0 ~ /^[[:space:]]*\[(mcp_servers\.['\''"]?(agent_talk|agent-talk|gpu_switch|gpu-switch)['\''"]?(\.[^]]+)?|agents\.['\''"]?(designer|ui_checker)['\''"]?(\.[^]]+)?)\][[:space:]]*(#.*)?$/)
     }
     !skip { print }
   ' "$cfg" >"$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
@@ -131,12 +118,49 @@ remove_retired_tables() {
   fi
 }
 remove_retired_tables "$HOME/.codex/config.toml" || exit 1
-remove_retired_tables "$HOME/.grok/config.toml" || exit 1
 
-# Antigravity CLI (agy): ~/.gemini/AGENTS.md is a global rule without
-# frontmatter, so the shared rules link there like Codex/Grok. Skills reach
-# agy through ~/.agents/skills below. mcp_config.json is machine-local; agy's
-# first run leaves it empty, which counts as not seeded yet.
+# Strip retired MCP entries from existing machine-local JSON configs while
+# leaving unaffected files byte-for-byte intact.
+remove_retired_json_mcps() {
+  local cfg="$1"
+  [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
+  python3 - "$cfg" <<'PY' || return 1
+import json, os, pathlib, stat, sys, tempfile
+
+path = pathlib.Path(sys.argv[1])
+data = json.loads(path.read_text(encoding="utf-8"))
+if not isinstance(data, dict):
+    sys.exit(0)
+servers = data.get("mcpServers")
+if not isinstance(servers, dict):
+    sys.exit(0)
+retired = {"agent_talk", "agent-talk", "gpu_switch", "gpu-switch"}
+if not (retired & servers.keys()):
+    sys.exit(0)
+for key in retired:
+    servers.pop(key, None)
+mode = stat.S_IMODE(path.stat().st_mode)
+tmp_name = None
+try:
+    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as out:
+        tmp_name = out.name
+        json.dump(data, out, indent=2, ensure_ascii=False)
+        out.write("\n")
+    os.chmod(tmp_name, mode)
+    os.replace(tmp_name, path)
+    tmp_name = None
+finally:
+    if tmp_name is not None:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+print(f"removed retired MCP entries from {path}")
+PY
+}
+
+# Antigravity CLI (agy): ~/.gemini/AGENTS.md links the shared global rules,
+# skills come through ~/.agents/skills, and mcp_config.json is machine-local.
 mkdir -p "$HOME/.gemini/config"
 link "agent/common/rules/GLOBAL.md" "$HOME/.gemini/AGENTS.md"
 for retired in rules agents; do
@@ -146,10 +170,11 @@ for retired in rules agents; do
   fi
 done
 gemini_mcp="$HOME/.gemini/config/mcp_config.json"
-if [ -f "$gemini_mcp" ] && [ ! -L "$gemini_mcp" ] && [ ! -s "$gemini_mcp" ]; then
+if [ -f "$gemini_mcp" ] && [ ! -L "$gemini_mcp" ] && ! grep -q '[^[:space:]]' "$gemini_mcp"; then
   rm -f "$gemini_mcp" || exit 1
 fi
 local_config "$gemini_mcp" "$(pwd)/agent/antigravity/mcp_config.json"
+remove_retired_json_mcps "$gemini_mcp" || exit 1
 
 mkdir -p "$HOME/.agents"
 link "agent/common/skills" "$HOME/.agents"
@@ -160,27 +185,27 @@ for retired in agents designs; do
 done
 
 link "agent/codex/hooks/notify-turn-end.sh" "$HOME/.local/bin"
-# 別モデルによる実装レビューの共通起動形
 link "agent/common/bin/review" "$HOME/.local/bin"
 link "agent/common/bin/agent-test" "$HOME/.local/bin"
 link "agent/common/bin/bump-tag" "$HOME/.local/bin"
-# timeout(1) が macOS に無いことの吸収。review が打ち切りをここへ委譲する
 link "agent/common/bin/with-timeout" "$HOME/.local/bin"
-# 日本語の lint (本体は home-server の agent-tools updater が ~/.agents/skills/yomiyasu へ置く)
 link "agent/common/bin/yomiyasu-lint" "$HOME/.local/bin"
-# chrome-devtools-mcp CLI ラッパー (headless Linux 向け Chrome for Testing 自動検出付き)
 link "agent/common/bin/cd4a" "$HOME/.local/bin"
-# yomiyasu へ移した meiseki の入口。この checkout を指す link だけを外す
-for retired in meiseki meiseki-lint meiseki-rewrite; do
-  if [ -L "$HOME/.local/bin/$retired" ] \
-    && [ "$(readlink "$HOME/.local/bin/$retired")" = "$(pwd)/agent/common/bin/$retired" ]; then
-    unlink "$HOME/.local/bin/$retired" || exit 1
+for rel in \
+  "meiseki:agent/common/bin/meiseki" \
+  "meiseki-lint:agent/common/bin/meiseki-lint" \
+  "meiseki-rewrite:agent/common/bin/meiseki-rewrite" \
+  "tmux-session-picker:config/tmux/bin/tmux-session-picker"; do
+  name="${rel%%:*}"
+  target="$(pwd)/${rel#*:}"
+  if [ -L "$HOME/.local/bin/$name" ] \
+    && [ "$(readlink "$HOME/.local/bin/$name")" = "$target" ]; then
+    unlink "$HOME/.local/bin/$name" || exit 1
   fi
 done
-link "config/tmux/bin/tmux-session-picker" "$HOME/.local/bin"
 link "config/tmux/bin/tmux-mux" "$HOME/.local/bin"
 
-# 常設 checkout の origin 追従。対象の list を置いたマシンだけ配線する
+# Persistent checkout sync: wire only on machines opting in via sync-checkouts.list.
 if [ -f "$HOME/.config/sync-checkouts.list" ]; then
   link "config/sync-checkouts/sync-checkouts" "$HOME/.local/bin"
   mkdir -p "$HOME/.config/systemd/user"
@@ -191,21 +216,19 @@ fi
 
 mkdir -p "$HOME/.config/sheldon"
 link "config/zsh/plugins.toml" "$HOME/.config/sheldon"
-command -v sheldon > /dev/null && sheldon lock
+if command -v sheldon > /dev/null; then
+  sheldon lock
+fi
 
 START_MARK="# DOTFILES_START"
 END_MARK="# DOTFILES_END"
 
-# rc へ書く行は自己位置から導出した repo root の絶対パスを焼き込む。
-# rc は machine-local なので portable 制約は無く、legacy root には依存しない。
 repo_root="$(pwd)"
 EXPORTS_LINE="[ -f \"$repo_root/config/bash/exports.sh\" ] && . \"$repo_root/config/bash/exports.sh\""
 ZSH_LINE="[ -f \"$repo_root/config/zsh/init.zsh\" ] && . \"$repo_root/config/zsh/init.zsh\""
 
-# managed block の管理は 2 相で行う。第 1 相 (read-only preflight) で全対象
-# rc の marker を検証し、1 件でも破損 (片方欠け・順序逆・複数) があれば
-# どの rc にも書き込まずに abort する。全件 valid のときだけ第 2 相で
-# 追加 (0 組) / 丸ごと置換 (1 組) を行う。
+# Two-phase rc block update: validate every target rc before writing any of them
+# so a broken or duplicated marker pair aborts without partial modifications.
 validate_rc_block() {
   rcfile="$1"
   [ -f "$rcfile" ] || return 0
@@ -243,7 +266,6 @@ install_rc_block() {
   start_line="$(grep -nFx "$START_MARK" "$rcfile" | cut -d: -f1)"
   end_line="$(grep -nFx "$END_MARK" "$rcfile" | cut -d: -f1)"
   rc_tmp="$(mktemp)" || exit 1
-  # render 失敗 (head/tail どれか 1 つでも) は成功表示せず nonzero で終える
   if ! {
     head -n "$((start_line - 1))" "$rcfile" \
       && printf '%s\n' "$block" \
@@ -253,7 +275,7 @@ install_rc_block() {
     echo "Failed to render dotfiles block for $rcfile" >&2
     exit 1
   fi
-  # rc が symlink でも inode と permission を保ったまま中身だけ入れ替える
+  # Overwrite via redirection so symlinked rc files keep their target and mode.
   if ! cat "$rc_tmp" > "$rcfile"; then
     rm -f "$rc_tmp"
     echo "Failed to write dotfiles block to $rcfile" >&2

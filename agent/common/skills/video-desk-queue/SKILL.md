@@ -63,12 +63,7 @@ curl -fsS -X PUT http://127.0.0.1:5018/api/hold \
 
 ## 接続・HTTP フォールバック
 
-agent-hub 上の Codex・Antigravity（`agy`）には `http://127.0.0.1:5018/mcp` を登録する（マシンごとの設定に置き、dotfiles のテンプレートへ入れない）。
-
-- Codex: `~/.codex/config.toml` に `[mcp_servers.video_desk]` と `url = "http://127.0.0.1:5018/mcp"` を追記する
-- agy: `agy mcp add video-desk http://127.0.0.1:5018/mcp`
-
-MCP が使えない場所では同じ操作を HTTP で行う。
+MCP 未登録時は `http://127.0.0.1:5018/mcp`（別マシンからは `http://<agent-hub>:5018/mcp`）を [agent/README.md](../../../README.md#マシン固有の-http-mcp-登録) に従って登録する。MCP が使えない場所では同じ操作を HTTP で行う。
 
 ```sh
 curl -fsS 'http://127.0.0.1:5018/api/hold'

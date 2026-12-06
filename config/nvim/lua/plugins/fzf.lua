@@ -1,11 +1,7 @@
 return {
   "ibhagwan/fzf-lua",
-  -- optional for icon support
-  dependencies = { "nvim-tree/nvim-web-devicons" },
   config = function()
-    -- calling `setup` is optional for customization
     local fzf = require("fzf-lua")
-    -- Disable icons for now to fix the crash
     fzf.setup({
       defaults = {
         file_icons = false,

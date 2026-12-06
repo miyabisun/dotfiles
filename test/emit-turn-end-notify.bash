@@ -58,7 +58,7 @@ peers() {
   for row in "$@"; do
     rows="$rows{\"pane_id\":\"${row%%=*}\",\"workspace_id\":\"${row%%:*}\",\"agent\":\"peer\",\"agent_status\":\"${row##*=}\"},"
   done
-  printf '{"result":{"agents":[%s{"pane_id":"w9:p1","workspace_id":"w9","agent":"claude","agent_status":"done"}]}}' \
+  printf '{"result":{"agents":[%s{"pane_id":"w9:p1","workspace_id":"w9","agent":"codex","agent_status":"done"}]}}' \
     "$rows" >"$agents_json"
 }
 
@@ -87,7 +87,7 @@ JSON
 # 通知しないなら label 照会もしない。
 peers "w9:p2=working"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL" "$log" && fail "他 agent working 中の完了が通知された"
 grep -q "BROKER" "$log" && fail "broker lifecycle command が呼ばれた"
 grep -q "HERDR workspace list" "$log" && fail "抑止時に workspace list を照会した"
@@ -95,35 +95,35 @@ grep -q "HERDR workspace list" "$log" && fail "抑止時に workspace list を�
 # blocked / unknown も静穏ではない。
 peers "w9:p2=blocked"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL" "$log" && fail "他 agent blocked 中の完了が通知された"
 
 peers "w9:p2=unknown"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL" "$log" && fail "他 agent unknown 中の完了が通知された"
 
 # 全員 done/idle: workspace label を主語に通知する。
 # 呼び鈴起点の旧 talk 引数が来ても同じ (静穏が唯一の門)。
 peers "w9:p2=done" "w9:p3=idle"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*settingsが完了しました" "$log" || fail "label 主語の完了通知が消えた"
 grep -q "BROKER" "$log" && fail "broker lifecycle command が呼ばれた"
 
 : >"$log"
-run claude success talk
+run codex success talk
 grep -q "CURL.*settingsが完了しました" "$log" || fail "旧 talk 引数が通知を壊した"
 
 # 他 workspace の working は無関係。単独 workspace は完了扱い。
 peers "w8:p2=working"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*settingsが完了しました" "$log" || fail "他 workspace の working に引きずられた"
 
 peers
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*settingsが完了しました" "$log" || fail "単独 workspace の完了通知が消えた"
 
 # self 除外: hook 実行中の自分は herdr から working と観測され得る。
@@ -131,25 +131,25 @@ grep -q "CURL.*settingsが完了しました" "$log" || fail "単独 workspace �
 # ID は opaque な値を使い、pane id の文字列分割への退行もここで塞ぐ。
 cat >"$agents_json" <<'JSON'
 {"result":{"agents":[
-  {"pane_id":"opaque-self","workspace_id":"workspace-settings","agent":"claude","agent_status":"working"},
-  {"pane_id":"opaque-peer","workspace_id":"workspace-settings","agent":"codex","agent_status":"done"}
+  {"pane_id":"opaque-self","workspace_id":"workspace-settings","agent":"codex","agent_status":"working"},
+  {"pane_id":"opaque-peer","workspace_id":"workspace-settings","agent":"agy","agent_status":"done"}
 ]}}
 JSON
 : >"$log"
-run_as opaque-self workspace-settings claude success
+run_as opaque-self workspace-settings codex success
 grep -q "CURL.*opaque-sessionが完了しました" "$log" || fail "working 中の self が除外されていない"
 
 # 判定不能は fail-open: herdr agent list 失敗でも通知は失われない
 # (label 解決は独立に生きているので主語は label のまま)。
 rm -f "$agents_json"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*settingsが完了しました" "$log" || fail "herdr 失敗時に fail-open しなかった"
 
 # jq が読めない出力 (malformed JSON) も判定不能 → fail-open。
 printf 'not json at all' >"$agents_json"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*settingsが完了しました" "$log" || fail "malformed JSON で fail-open しなかった"
 grep -q "BROKER" "$log" && fail "broker lifecycle command が呼ばれた"
 
@@ -158,17 +158,17 @@ grep -q "BROKER" "$log" && fail "broker lifecycle command が呼ばれた"
 peers "w9:p2=done"
 printf '{"result":{"workspaces":[{"workspace_id":"w9","label":null}]}}' >"$workspaces_json"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*w9が完了しました" "$log" || fail "label 無しで id へ fallback しなかった"
 
 rm -f "$workspaces_json"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*w9が完了しました" "$log" || fail "workspace list 失敗で id へ fallback しなかった"
 
 printf 'broken' >"$workspaces_json"
 : >"$log"
-run claude success
+run codex success
 grep -q "CURL.*w9が完了しました" "$log" || fail "malformed workspaces で id へ fallback しなかった"
 
 # HERDR env 自体が無い環境: 静穏判定も id fallback も不能 → cwd basename 主語。
@@ -177,21 +177,21 @@ mkdir -p "$test_root/no-env-proj"
 : >"$log"
 (cd "$test_root/no-env-proj" && env -i HOME="$test_root/home" PATH=/usr/bin:/bin \
   MOCA_URL=http://moca.test \
-  bash "$test_root/bin/emit-turn-end.sh" claude success >/dev/null 2>&1) || true
+  bash "$test_root/bin/emit-turn-end.sh" codex success >/dev/null 2>&1) || true
 grep -q "CURL.*no-env-projが完了しました" "$log" || fail "env 欠落時に fail-open しなかった"
 
 # 人間の対応が要る状態は、他 agent が working でも即時通知する。
 peers "w9:p2=working"
 : >"$log"
-run claude waiting
-grep -q "CURL.*claudeが確認を求めています" "$log" || fail "waiting の通知が消えた"
+run codex waiting
+grep -q "CURL.*codexが確認を求めています" "$log" || fail "waiting の通知が消えた"
 
 : >"$log"
-run claude permission
+run codex permission
 grep -q "CURL.*でファイル操作の許可が必要です" "$log" || fail "permission の通知が消えた"
 
 : >"$log"
-run claude failed
-grep -q "CURL.*claudeがfailedで終了しました" "$log" || fail "異常終了の通知が消えた"
+run codex failed
+grep -q "CURL.*codexがfailedで終了しました" "$log" || fail "異常終了の通知が消えた"
 
 echo "emit-turn-end notify contract: ok"

@@ -1,11 +1,20 @@
-#!/bin/bash
-if type git >> /dev/null; then
-  repo="miyabisun/dotfiles"
-  dest="$HOME/projects/miyabisun/dotfiles"
+#!/usr/bin/env bash
+set -euo pipefail
+
+if ! command -v git >/dev/null 2>&1; then
+  echo "git not found." >&2
+  exit 1
+fi
+
+repo="miyabisun/dotfiles"
+dest="$HOME/projects/miyabisun/dotfiles"
+if [ ! -d "$dest/.git" ]; then
+  if [ -e "$dest" ]; then
+    echo "Destination already exists and is not a git repository: $dest" >&2
+    exit 1
+  fi
   mkdir -p "$(dirname "$dest")"
   git clone "https://github.com/${repo}.git" "$dest"
   git -C "$dest" remote set-url origin "git@github.com:${repo}.git"
-  bash "$dest/bin/install"
-else
-  echo "not found git."
 fi
+bash "$dest/bin/install"

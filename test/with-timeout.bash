@@ -154,7 +154,7 @@ if [[ ! -e "$eof_marker" ]]; then
 fi
 wait "$reader_pid" 2>/dev/null || true
 
-# 7. 使い方の誤りは exit 2 で、子を一切起動しない
+# 7. Usage errors exit 2 without invoking the child command.
 assert_usage_error() {
   run "$base_bin" "$@"
   [[ "$status" -eq 2 ]] || fail "expected exit 2 for [$*], got $status"
@@ -167,9 +167,6 @@ assert_usage_error 3
 assert_usage_error 0 "$child"
 assert_usage_error abc "$child"
 
-# 8. install が ~/.local/bin へ配布し、script は実行可能である
-grep -Fq 'link "agent/common/bin/with-timeout" "$HOME/.local/bin"' "$repo_root/bin/install" \
-  || fail 'bin/install must link with-timeout into ~/.local/bin'
 [[ -x "$with_timeout" ]] || fail 'agent/common/bin/with-timeout must be executable'
 
 echo "with-timeout test: pass"

@@ -63,10 +63,6 @@ def main():
         if message:
             messages.append(message)
     if messages:
-        if "--grok" in sys.argv:
-            # Grok 1.0.13 discards PostToolUse output; its adapter saves stderr.
-            print("\n\n".join(messages), file=sys.stderr)
-            return
         print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse",
             "additionalContext": "\n\n".join(messages)}}, ensure_ascii=False))
 

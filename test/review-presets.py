@@ -75,6 +75,43 @@ sys.exit(int(os.environ.get('STATUS', '0')))
             self.assertEqual(args[args.index("--output-format")+1], "json")
         else:
             self.assertEqual(args[args.index("-m")+1], "gpt-6-astra")
+            self.assertIn("--strict-config", args)
+            self.assertIn("--ignore-user-config", args)
+            self.assertIn("--ephemeral", args)
+            for override in ('model_reasoning_effort="high"', 'approval_policy="never"',
+                             'features.fast_mode=true', 'service_tier="fast"'):
+                self.assertIn(override, args)
+
+    def test_codex_workspace_write_and_agy_sandbox_guard(self):
+        self.env["REPLY"] = json.dumps(PASS)
+        run = subprocess.run([str(REVIEW), str(self.root), "--from", self.caller,
+                              "--kind", "implementation", "--sandbox", "workspace-write",
+                              "--result", str(self.result), "--timeout", "1"],
+                             input="task", text=True, capture_output=True, env=self.env)
+        if self.backend == "codex":
+            self.assertEqual(run.returncode, 0, run.stderr)
+            args = json.loads(self.capture.read_text())["args"]
+            self.assertEqual(args[args.index("-s")+1], "workspace-write")
+        else:
+            self.assertEqual(run.returncode, 2)
+
+    def test_usage_errors_reject_before_spawning_backend(self):
+        bad_cases = [
+            [str(self.root), "--from", self.caller, "--result", str(self.result)],
+            [str(self.root), "--from", self.caller, "--kind", "implementation"],
+            [str(self.root / "missing"), "--from", self.caller, "--kind", "implementation", "--result", str(self.result)],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.root / "missing/out.json")],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result), "--timeout", "0"],
+            [str(self.root), "--from", self.caller, "--schema", str(self.stub), "--result", str(self.result)],
+        ]
+        for argv in bad_cases:
+            with self.subTest(argv=argv):
+                self.capture.unlink(missing_ok=True)
+                run = subprocess.run([str(REVIEW), *argv], input="task", text=True,
+                                     capture_output=True, env=self.env)
+                self.assertEqual(run.returncode, 2)
+                self.assertEqual(run.stdout, "")
+                self.assertFalse(self.capture.exists())
 
     def test_changes_required_is_valid_result(self):
         reply = dict(PASS, verdict="changes_required", blocking=[
@@ -152,17 +189,6 @@ class AgyBackendPresets(ReviewPresets):
         run = self.run_review(RAW=json.dumps(dict(status="SUCCESS", response="pass")))
         self.assertNotEqual(run.returncode, 0)
         self.assertFalse(self.result.exists())
-
-    def test_custom_schema_extracts_only_structured_output(self):
-        schema = self.root / "schema.json"
-        schema.write_text(json.dumps(dict(type="array", items=dict(type="string"))))
-        self.env["REPLY"] = '["custom"]'
-        run = subprocess.run([str(REVIEW), str(self.root), "--from", self.caller,
-                              "--schema", str(schema), "--result", str(self.result)],
-                             input="custom task", text=True, capture_output=True, env=self.env)
-        self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertEqual(json.loads(self.result.read_text()), ["custom"])
-        self.assertEqual(json.loads(self.capture.read_text())["prompt"], "custom task")
 
     def test_claude_caller_is_rejected(self):
         run = subprocess.run([str(REVIEW), str(self.root), "--from", "claude", "--kind", "implementation",

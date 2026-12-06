@@ -30,15 +30,4 @@ Brother PT-P700 へラベルを印刷する。
 
 ## 接続
 
-MCP の URL はマシンごとの設定に登録し、dotfiles のテンプレートへ入れない。
-`label-server` は homeserver の 5006 番で動く。
-homeserver では `http://127.0.0.1:5006/mcp`、agent-hub など別マシンでは
-`http://192.168.1.100:5006/mcp` を使う。
-未登録なら次で追加し、`codex mcp get label_server` や `agy mcp list` で接続を確かめる。
-追加した MCP のツールは次のセッションから使える。今のセッションでは同じ URL へ
-MCP の HTTP（`initialize` → `tools/call`）で直接送ってよい。
-
-```sh
-codex mcp add label_server --url <MCP URL>
-agy mcp add label-server <MCP URL>
-```
+`label-server` は homeserver の `:5006` で動く（同居時は `http://127.0.0.1:5006/mcp`、別マシンからは `http://<homeserver>:5006/mcp`）。マシン固有の登録手順は [agent/README.md](../../../README.md#マシン固有の-http-mcp-登録) に従う（未反映セッションでは同じ URL へ MCP HTTP `initialize` → `tools/call` で直接送ってよい）。

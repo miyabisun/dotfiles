@@ -1,4 +1,5 @@
-# bin/bw 各コマンドから source される共通処理 (直接実行しない)
+# shellcheck shell=bash
+# Shared Bitwarden (rbw) helpers sourced by bin/bw/* commands.
 set -euo pipefail
 
 require_deps() {

@@ -7,14 +7,14 @@ description: >-
 
 # 公開モデルをプレートへ保存する
 
-OrcaServer MCPを使う。未接続なら[接続手順](../../../orca-mcp.md)を読む。
+OrcaServer MCPを使う。未接続なら[接続手順](../../../README.md#マシン固有の-http-mcp-登録)に従う。
 引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://github.com/miyabi-sunny-side/orca-server/blob/main/docs/mcp.md)で確認する。
-モデル制作・STL公開は、その作業の既存経路で完了させる。
+モデル制作とSTL公開はその作業の既存経路で完了させる。
 
 1. 会話の成果と`scad_models`の公開キーを照合する。ローカルパスを公開キーとみなさない。
    複数候補なら識別に足りない指定だけ確認する。未公開なら、公開できてから保存へ戻る。
 2. 要求された名前・数量・条件を組み立てる。名前の指定がなければモデル名から付ける。
-   既存プレートの更新は`plate_get`で現在の版・全構成を読む。
+   既存プレートの更新は`plate_get`で現在の`version`と全構成を読む。
 3. プレートは何を作るか（モデル×個数・材料・仕上がり・開始オプション）だけを持つ。
    機種・ノズル・工程・ビルドプレートはプリンターが持ち、`plate_save`へ送ると入力エラーになる。
    材料は色IDを`filament_id`・`secondary_filament_id`・`support_interface_filament_id`へ入れる。

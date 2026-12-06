@@ -75,14 +75,15 @@ sha256_file() {
 
 home1="$test_root/home1"
 seed_rc "$home1"
-# Retired meiseki commands: links into this checkout go, a user's own command stays.
+# Retired commands: links into this checkout go, a user's own command stays.
 mkdir -p "$home1/.local/bin"
 ln -s "$repo_copy/agent/common/bin/meiseki" "$home1/.local/bin/meiseki"
 ln -s "$repo_copy/agent/common/bin/meiseki-lint" "$home1/.local/bin/meiseki-lint"
+ln -s "$repo_copy/config/tmux/bin/tmux-session-picker" "$home1/.local/bin/tmux-session-picker"
 ln -s /opt/elsewhere/meiseki-rewrite "$home1/.local/bin/meiseki-rewrite"
 run_install "$home1" >"$test_root/run1.out"
 
-# 全 managed symlink がコピーした repo を直接指すこと。
+# Every managed symlink points directly into the copied checkout.
 managed_links="
 .editorconfig .editorconfig
 .ssh/config ssh/config
@@ -95,16 +96,17 @@ managed_links="
 .codex/ergo.config.toml agent/codex/ergo.config.toml
 .codex/hooks.json agent/codex/hooks.json
 .codex/hooks agent/codex/hooks
+.codex/herdr-agent-state.sh agent/codex/herdr-agent-state.sh
 .codex/AGENTS.md agent/common/rules/GLOBAL.md
-.grok/hooks agent/grok/hooks
-.grok/skills agent/common/skills
-.grok/AGENTS.md agent/common/rules/GLOBAL.md
+.gemini/AGENTS.md agent/common/rules/GLOBAL.md
 .agents/skills agent/common/skills
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
+.local/bin/review agent/common/bin/review
+.local/bin/agent-test agent/common/bin/agent-test
 .local/bin/bump-tag agent/common/bin/bump-tag
+.local/bin/with-timeout agent/common/bin/with-timeout
 .local/bin/yomiyasu-lint agent/common/bin/yomiyasu-lint
 .local/bin/cd4a agent/common/bin/cd4a
-.local/bin/tmux-session-picker config/tmux/bin/tmux-session-picker
 .local/bin/tmux-mux config/tmux/bin/tmux-mux
 .config/sheldon/plugins.toml config/zsh/plugins.toml
 "
@@ -127,20 +129,18 @@ while read -r link_rel target_rel; do
   fi
 done <<<"$managed_links"
 
-for retired in meiseki meiseki-lint; do
+for retired in meiseki meiseki-lint tmux-session-picker; do
   test ! -e "$home1/.local/bin/$retired" && test ! -L "$home1/.local/bin/$retired"
 done
 test "$(readlink "$home1/.local/bin/meiseki-rewrite")" = /opt/elsewhere/meiseki-rewrite
 
-# Fresh installs do not create ~/.claude.
+# Fresh installs do not create ~/.claude or ~/.grok.
 test ! -e "$home1/.claude" && test ! -L "$home1/.claude"
+test ! -e "$home1/.grok" && test ! -L "$home1/.grok"
 
-# machine-local config は symlink ではなく独立した複製で置かれる。
-# harness (Codex / Grok) が live file へ書き戻す状態を dotfiles の
-# worktree へ漏らさないための境界であり、dotfiles への反映は config-merge が担う。
+# Machine-local configs are placed as independent copies, never symlinks.
 local_copies="
 .codex/config.toml agent/codex/config.toml
-.grok/config.toml agent/grok/config.toml
 "
 while read -r copy_rel source_rel; do
   [[ -n "$copy_rel" ]] || continue
@@ -167,13 +167,17 @@ fi
 # 退役した ~/.claude 向け symlink はこの checkout を指すものだけ除去される。
 home_legacy="$test_root/home-legacy"
 seed_rc "$home_legacy"
-mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules"
+mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules" "$home_legacy/.grok"
 ln -s "$repo_copy/agent/codex/config.toml" "$home_legacy/.codex/config.toml"
 ln -s "$repo_copy/agent/common/skills" "$home_legacy/.claude/skills"
 ln -s "$repo_copy/agent/claude/hooks" "$home_legacy/.claude/hooks"
 ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.claude/rules/GLOBAL.md"
 ln -s "$repo_copy/agent/claude/CLAUDE.md" "$home_legacy/.claude/CLAUDE.md"
+ln -s "$repo_copy/agent/grok/hooks" "$home_legacy/.grok/hooks"
+ln -s "$repo_copy/agent/common/skills" "$home_legacy/.grok/skills"
+ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.grok/AGENTS.md"
 printf 'keep user claude config\n' >"$home_legacy/.claude/settings.json"
+printf 'keep user grok config\n' >"$home_legacy/.grok/config.toml"
 printf 'keep external target\n' >"$test_root/external-claude-rule"
 ln -s "$test_root/external-claude-rule" "$home_legacy/.claude/GLOBAL.md"
 run_install "$home_legacy" >"$test_root/run-legacy.out"
@@ -187,8 +191,19 @@ cmp -s "$home_legacy/.codex/config.toml" \
 for retired_claude in skills hooks rules/GLOBAL.md CLAUDE.md; do
   test ! -e "$home_legacy/.claude/$retired_claude" && test ! -L "$home_legacy/.claude/$retired_claude"
 done
+for retired_grok in hooks skills AGENTS.md; do
+  test ! -e "$home_legacy/.grok/$retired_grok" && test ! -L "$home_legacy/.grok/$retired_grok"
+done
 test "$(cat "$home_legacy/.claude/settings.json")" = 'keep user claude config'
+test "$(cat "$home_legacy/.grok/config.toml")" = 'keep user grok config'
 test "$(readlink "$home_legacy/.claude/GLOBAL.md")" = "$test_root/external-claude-rule"
+
+home_grok_link="$test_root/home-grok-link"
+seed_rc "$home_grok_link"
+mkdir -p "$home_grok_link/.grok"
+ln -s "$repo_copy/agent/grok/config.toml" "$home_grok_link/.grok/config.toml"
+run_install "$home_grok_link" >/dev/null
+test ! -e "$home_grok_link/.grok/config.toml" && test ! -L "$home_grok_link/.grok/config.toml"
 
 # 移行後は source から独立している (source を触っても live は動かない)。
 # copy には .git が無いので、戻すのは checkout ではなく取っておいた控えである

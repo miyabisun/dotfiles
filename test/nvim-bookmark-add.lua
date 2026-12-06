@@ -28,5 +28,5 @@ end
 local ok, err = xpcall(check, debug.traceback)
 vim.fn.delete(scratch, 'rf')
 if not ok then io.stderr:write(err .. '\n'); vim.cmd('cquit 1') end
-print('bookmark shortcut checks passed')
+io.write('bookmark shortcut checks passed\n')
 vim.cmd('qa!')

@@ -3,6 +3,14 @@
 # Requirements: git, cargo (rustup). Run after bin/install for PATH setup.
 set -euo pipefail
 
+sha256_digest() {
+  if [ "$(uname -s)" = Darwin ]; then
+    shasum -a 256 "$1" | awk '{ print $1 }'
+  else
+    sha256sum "$1" | awk '{ print $1 }'
+  fi
+}
+
 run_remote_installer() {
   local name="$1"
   local url="$2"
@@ -22,6 +30,105 @@ run_remote_installer() {
   return "$status"
 }
 
+# Resolve, verify, and atomically install a single-binary GitHub Release tarball
+# (<name>-linux-x86_64.tar.gz / <name>-macos-aarch64.tar.gz + .sha256).
+install_github_release_binary() (
+  name="$1"
+  latest_url="$2"
+  installed_version="${3:-}"
+  target="$HOME/.local/bin/$name"
+
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) archive="${name}-linux-x86_64.tar.gz" ;;
+    Darwin-arm64) archive="${name}-macos-aarch64.tar.gz" ;;
+    *)
+      echo "==> $name does not support $(uname -s)-$(uname -m)" >&2
+      return 1
+      ;;
+  esac
+
+  # Derive both tag and repository base from the final redirect target so
+  # repository renames work transparently.
+  effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
+    -o /dev/null -w '%{url_effective}' "$latest_url")"
+  repo_base="${effective_url%/releases/tag/*}"
+  latest_version="${effective_url#*/releases/tag/}"
+  if [ "$repo_base" = "$effective_url" ] \
+    || ! printf '%s\n' "$latest_version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "==> Cannot determine latest $name version from $effective_url" >&2
+    return 1
+  fi
+
+  if [ -n "$installed_version" ] && [ "$installed_version" = "${latest_version#v}" ]; then
+    echo "==> $name ${latest_version} already installed"
+    return 0
+  fi
+
+  tmpdir="$(mktemp -d)"
+  target_tmp=""
+  # Invoked indirectly via trap EXIT.
+  # shellcheck disable=SC2329
+  cleanup() {
+    rm -rf "$tmpdir"
+    [ -z "$target_tmp" ] || rm -f "$target_tmp"
+  }
+  trap cleanup EXIT
+  release_url="$repo_base/releases/download/${latest_version}"
+
+  echo "==> Installing $name ${latest_version}..."
+  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$archive" -o "$tmpdir/$archive"
+  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
+
+  read -r expected_hash checksum_name checksum_extra <"$tmpdir/$archive.sha256" || true
+  checksum_name="${checksum_name#\*}"
+  if [ -n "${checksum_extra:-}" ] \
+    || ! printf '%s\n' "${expected_hash:-}" | grep -Eq '^[0-9A-Fa-f]{64}$' \
+    || [ "${checksum_name:-}" != "$archive" ]; then
+    echo "==> Invalid checksum file for $name ${latest_version}" >&2
+    return 1
+  fi
+  actual_hash="$(sha256_digest "$tmpdir/$archive")"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    echo "==> Checksum mismatch for $name ${latest_version}" >&2
+    return 1
+  fi
+
+  archive_members="$(tar -tzf "$tmpdir/$archive")"
+  bin_members=0
+  license_members=0
+  while IFS= read -r member; do
+    case "$member" in
+      "$name") bin_members=$((bin_members + 1)) ;;
+      LICENSE) license_members=$((license_members + 1)) ;;
+      *)
+        echo "==> Unsafe archive member for $name ${latest_version}: $member" >&2
+        return 1
+        ;;
+    esac
+  done <<<"$archive_members"
+  if [ "$bin_members" -ne 1 ] || [ "$license_members" -gt 1 ]; then
+    echo "==> Invalid archive contents for $name ${latest_version}" >&2
+    return 1
+  fi
+
+  tar -xzf "$tmpdir/$archive" -C "$tmpdir" "$name"
+  if [ ! -f "$tmpdir/$name" ] || [ -L "$tmpdir/$name" ]; then
+    echo "==> Invalid $name binary in release ${latest_version}" >&2
+    return 1
+  fi
+  if [ "$("$tmpdir/$name" --version 2>/dev/null || true)" != "$name ${latest_version#v}" ]; then
+    echo "==> $name binary version does not match ${latest_version}" >&2
+    return 1
+  fi
+
+  mkdir -p "$HOME/.local/bin"
+  target_tmp="$(mktemp "$HOME/.local/bin/.${name}.XXXXXX")"
+  install -m755 "$tmpdir/$name" "$target_tmp"
+  mv -f "$target_tmp" "$target"
+  target_tmp=""
+  echo "==> $name ${latest_version} installed"
+)
+
 # ---------------------------------------------------------------------------
 # Agent CLIs — official standalone installers for Linux and macOS
 # ---------------------------------------------------------------------------
@@ -36,20 +143,9 @@ install_codex() {
   echo "==> Codex CLI installed"
 }
 
-install_grok() {
-  if command -v grok >/dev/null 2>&1; then
-    echo "==> Grok CLI already installed ($(grok --version 2>/dev/null | head -1))"
-    return
-  fi
-
-  echo "==> Installing Grok CLI..."
-  run_remote_installer "Grok CLI" "https://x.ai/cli/install.sh"
-  echo "==> Grok CLI installed"
-}
-
-# Antigravity CLI (agy): the same steps as the official install.sh (platform
-# manifest -> tar.gz -> sha512 -> ~/.local/bin/agy), except its final
-# `agy install`, which appends PATH lines to the shell rc files.
+# Antigravity CLI (agy): same flow as official install.sh (platform manifest ->
+# tar.gz -> sha512 -> ~/.local/bin/agy), skipping `agy install` so shell rc
+# files stay managed solely by bin/install.
 install_agy() (
   manifest_base="https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests"
   target="$HOME/.local/bin/agy"
@@ -72,7 +168,7 @@ install_agy() (
 
   tmpdir="$(mktemp -d)"
   target_tmp=""
-  # 下の trap EXIT から呼ぶ (shellcheck は間接呼び出しを追えない)
+  # Invoked indirectly via trap EXIT.
   # shellcheck disable=SC2329
   cleanup() {
     rm -rf "$tmpdir"
@@ -129,150 +225,43 @@ install_agy() (
 
 install_agent_clis() {
   install_codex
-  install_grok
   install_agy
 }
 
 # ---------------------------------------------------------------------------
 # mux — small tmux project launcher
-# Install the latest public GitHub release and verify its published checksum.
 # ---------------------------------------------------------------------------
 install_mux() (
-  latest_url="https://github.com/miyabi-sunny-side/mux-cli/releases/latest"
   target="$HOME/.local/bin/mux"
-
   if [ -e "$target" ] || [ -L "$target" ]; then
     if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
       echo "==> Refusing to replace unrecognized mux target: $target" >&2
       return 1
     fi
-
     version_output="$("$target" --version 2>/dev/null || true)"
     help_output="$("$target" --help 2>/dev/null || true)"
-    if printf '%s\n' "$version_output" \
-      | grep -Eq '^mux [0-9]+\.[0-9]+\.[0-9]+$' \
+    if printf '%s\n' "$version_output" | grep -Eq '^mux [0-9]+\.[0-9]+\.[0-9]+$' \
       && printf '%s\n' "$help_output" \
         | grep -Eq '^  update[[:space:]]+Update mux from the latest GitHub Release$'; then
       echo "==> Updating mux via mux update..."
       "$target" update
       return
     fi
-
     echo "==> Refusing to replace unrecognized mux target: $target" >&2
     return 1
   fi
 
-  case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64)
-      archive="mux-linux-x86_64.tar.gz"
-      ;;
-    Darwin-arm64)
-      archive="mux-macos-aarch64.tar.gz"
-      ;;
-    *)
-      echo "==> mux does not support $(uname -s)-$(uname -m)" >&2
-      return 1
-      ;;
-  esac
-
-  # repository 改名の redirect を何段挟んでも最終 URL (…/releases/tag/vX.Y.Z)
-  # から tag と repository 基点を導出する
-  effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
-    -o /dev/null -w '%{url_effective}' "$latest_url")"
-  repo_base="${effective_url%/releases/tag/*}"
-  latest_version="${effective_url#*/releases/tag/}"
-  if [ "$repo_base" = "$effective_url" ] \
-    || ! printf '%s\n' "$latest_version" \
-      | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "==> Cannot determine latest mux version from $effective_url" >&2
-    return 1
-  fi
-
-  tmpdir="$(mktemp -d)"
-  target_tmp=""
-  # 下の trap EXIT から呼ぶ (shellcheck は間接呼び出しを追えない)
-  # shellcheck disable=SC2329
-  cleanup() {
-    rm -rf "$tmpdir"
-    [ -z "$target_tmp" ] || rm -f "$target_tmp"
-  }
-  trap cleanup EXIT
-  release_url="$repo_base/releases/download/${latest_version}"
-
-  echo "==> Installing mux ${latest_version}..."
-  curl --proto '=https' --tlsv1.2 -fsSL \
-    "$release_url/$archive" -o "$tmpdir/$archive"
-  curl --proto '=https' --tlsv1.2 -fsSL \
-    "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
-
-  read -r expected_hash checksum_name checksum_extra <"$tmpdir/$archive.sha256" || true
-  checksum_name="${checksum_name#\*}"
-  if [ -n "${checksum_extra:-}" ] \
-    || ! printf '%s\n' "${expected_hash:-}" | grep -Eq '^[0-9A-Fa-f]{64}$' \
-    || [ "${checksum_name:-}" != "$archive" ]; then
-    echo "==> Invalid checksum file for mux ${latest_version}" >&2
-    return 1
-  fi
-  if [ "$(uname -s)" = Darwin ]; then
-    actual_hash="$(shasum -a 256 "$tmpdir/$archive" | awk '{ print $1 }')"
-  else
-    actual_hash="$(sha256sum "$tmpdir/$archive" | awk '{ print $1 }')"
-  fi
-  if [ "$actual_hash" != "$expected_hash" ]; then
-    echo "==> Checksum mismatch for mux ${latest_version}" >&2
-    return 1
-  fi
-
-  archive_members="$(tar -tzf "$tmpdir/$archive")"
-  mux_members=0
-  license_members=0
-  while IFS= read -r member; do
-    case "$member" in
-      mux) mux_members=$((mux_members + 1)) ;;
-      LICENSE) license_members=$((license_members + 1)) ;;
-      *)
-        echo "==> Unsafe archive member for mux ${latest_version}: $member" >&2
-        return 1
-        ;;
-    esac
-  done <<<"$archive_members"
-  if [ "$mux_members" -ne 1 ] || [ "$license_members" -gt 1 ]; then
-    echo "==> Invalid archive contents for mux ${latest_version}" >&2
-    return 1
-  fi
-
-  tar -xzf "$tmpdir/$archive" -C "$tmpdir" mux
-  if [ ! -f "$tmpdir/mux" ] || [ -L "$tmpdir/mux" ]; then
-    echo "==> Invalid mux binary in release ${latest_version}" >&2
-    return 1
-  fi
-  if [ "$("$tmpdir/mux" --version 2>/dev/null || true)" \
-    != "mux ${latest_version#v}" ]; then
-    echo "==> mux binary version does not match ${latest_version}" >&2
-    return 1
-  fi
-
-  mkdir -p "$HOME/.local/bin"
-  target_tmp="$(mktemp "$HOME/.local/bin/.mux.XXXXXX")"
-  install -m755 "$tmpdir/mux" "$target_tmp"
-  mv -f "$target_tmp" "$target"
-  target_tmp=""
-  echo "==> mux ${latest_version} installed"
+  install_github_release_binary mux "https://github.com/miyabi-sunny-side/mux-cli/releases/latest"
 )
 
 # ---------------------------------------------------------------------------
 # pen — suspend and restore herdr workspaces
-# Install the latest public GitHub release and verify its published checksum.
-# Idempotency compares `pen --version` with the latest release tag; releases
-# older than v0.1.2 lack --version; recognize installed legacy pen only to
-# migrate it to the latest versioned release. Never install banner-only artifacts.
 # ---------------------------------------------------------------------------
 install_pen() (
-  latest_url="https://github.com/miyabi-sunny-side/pen-cli/releases/latest"
   target="$HOME/.local/bin/pen"
   recognition='pen — suspend and restore herdr workspaces'
-
   installed_version=""
+
   if [ -e "$target" ] || [ -L "$target" ]; then
     if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
       echo "==> Refusing to replace unrecognized pen target: $target" >&2
@@ -291,89 +280,7 @@ install_pen() (
     fi
   fi
 
-  case "$(uname -s)-$(uname -m)" in
-    Linux-x86_64)
-      archive="pen-linux-x86_64.tar.gz"
-      ;;
-    Darwin-arm64)
-      archive="pen-macos-aarch64.tar.gz"
-      ;;
-    *)
-      echo "==> pen does not support $(uname -s)-$(uname -m)" >&2
-      return 1
-      ;;
-  esac
-
-  effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
-    -o /dev/null -w '%{url_effective}' "$latest_url")"
-  repo_base="${effective_url%/releases/tag/*}"
-  latest_version="${effective_url#*/releases/tag/}"
-  if [ "$repo_base" = "$effective_url" ] \
-    || ! printf '%s\n' "$latest_version" \
-      | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
-    echo "==> Cannot determine latest pen version from $effective_url" >&2
-    return 1
-  fi
-
-  if [ -n "$installed_version" ] \
-    && [ "$installed_version" = "${latest_version#v}" ]; then
-    echo "==> pen ${latest_version} already installed"
-    return
-  fi
-
-  tmpdir="$(mktemp -d)"
-  target_tmp=""
-  # 下の trap EXIT から呼ぶ (shellcheck は間接呼び出しを追えない)
-  # shellcheck disable=SC2329
-  cleanup() {
-    rm -rf "$tmpdir"
-    [ -z "$target_tmp" ] || rm -f "$target_tmp"
-  }
-  trap cleanup EXIT
-  release_url="$repo_base/releases/download/${latest_version}"
-
-  echo "==> Installing pen ${latest_version}..."
-  curl --proto '=https' --tlsv1.2 -fsSL \
-    "$release_url/$archive" -o "$tmpdir/$archive"
-  curl --proto '=https' --tlsv1.2 -fsSL \
-    "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
-
-  read -r expected_hash checksum_name checksum_extra <"$tmpdir/$archive.sha256" || true
-  checksum_name="${checksum_name#\*}"
-  if [ -n "${checksum_extra:-}" ] \
-    || ! printf '%s\n' "${expected_hash:-}" | grep -Eq '^[0-9A-Fa-f]{64}$' \
-    || [ "${checksum_name:-}" != "$archive" ]; then
-    echo "==> Invalid checksum file for pen ${latest_version}" >&2
-    return 1
-  fi
-  if [ "$(uname -s)" = Darwin ]; then
-    actual_hash="$(shasum -a 256 "$tmpdir/$archive" | awk '{ print $1 }')"
-  else
-    actual_hash="$(sha256sum "$tmpdir/$archive" | awk '{ print $1 }')"
-  fi
-  if [ "$actual_hash" != "$expected_hash" ]; then
-    echo "==> Checksum mismatch for pen ${latest_version}" >&2
-    return 1
-  fi
-
-  tar -xzf "$tmpdir/$archive" -C "$tmpdir" pen
-  if [ ! -f "$tmpdir/pen" ] || [ -L "$tmpdir/pen" ]; then
-    echo "==> Invalid pen binary in release ${latest_version}" >&2
-    return 1
-  fi
-
-  extracted_version="$("$tmpdir/pen" --version 2>/dev/null || true)"
-  if [ "$extracted_version" != "pen ${latest_version#v}" ]; then
-    echo "==> pen binary version does not match ${latest_version}; banner-only releases are no longer supported" >&2
-    return 1
-  fi
-
-  mkdir -p "$HOME/.local/bin"
-  target_tmp="$(mktemp "$HOME/.local/bin/.pen.XXXXXX")"
-  install -m755 "$tmpdir/pen" "$target_tmp"
-  mv -f "$target_tmp" "$target"
-  target_tmp=""
-  echo "==> pen ${latest_version} installed"
+  install_github_release_binary pen "https://github.com/miyabi-sunny-side/pen-cli/releases/latest" "$installed_version"
 )
 
 # ---------------------------------------------------------------------------
@@ -390,8 +297,6 @@ install_delta() {
     sudo pacman -S --noconfirm git-delta
   elif command -v brew >/dev/null 2>&1; then
     brew install git-delta
-  elif command -v apt-get >/dev/null 2>&1; then
-    cargo install git-delta
   else
     cargo install git-delta
   fi
@@ -399,8 +304,7 @@ install_delta() {
 }
 
 # ---------------------------------------------------------------------------
-# rbw — Rust 製 Bitwarden CLI (bin/bw/* のバックエンド)
-# 常駐 agent が鍵を保持するため公式 bw (Node) より大幅に速い
+# rbw — Rust Bitwarden CLI (backend for bin/bw/*)
 # ---------------------------------------------------------------------------
 install_rbw() {
   if command -v rbw >/dev/null 2>&1; then
@@ -421,10 +325,8 @@ install_rbw() {
 
 # ---------------------------------------------------------------------------
 # Obscura — Rust headless browser with V8
-# Builds from source: not on crates.io, binaries differ per OS/arch.
-# First build compiles V8 (a few minutes); later builds are cached.
 # ---------------------------------------------------------------------------
-install_obscura() {
+install_obscura() (
   if command -v obscura >/dev/null 2>&1; then
     echo "==> Obscura already installed ($HOME/.local/bin/obscura)"
     return
@@ -436,27 +338,27 @@ Rust toolchain (cargo) is required but not found.
 Install it with rustup as described in docs/utilities.md#rust-toolchain,
 then restart your shell and re-run this script.
 MSG
-    exit 1
+    return 1
   fi
 
-  BUILD_DIR="$(mktemp -d)"
-  trap 'rm -rf "$BUILD_DIR"' EXIT
+  build_dir="$(mktemp -d)"
+  trap 'rm -rf "$build_dir"' EXIT
 
   echo "==> Cloning Obscura..."
-  git clone --depth 1 https://github.com/h4ckf0r0day/obscura.git "$BUILD_DIR"
+  git clone --depth 1 https://github.com/h4ckf0r0day/obscura.git "$build_dir"
 
   echo "==> Building (first build compiles V8, takes a few minutes)..."
-  ( cd "$BUILD_DIR" && cargo build --release )
+  ( cd "$build_dir" && cargo build --release )
 
-  DEST="$HOME/.local/bin"
-  mkdir -p "$DEST"
-  cp "$BUILD_DIR/target/release/obscura" "$BUILD_DIR/target/release/obscura-worker" "$DEST/"
-  echo "==> Installed to $DEST/obscura (+ obscura-worker)"
-  echo "    Make sure $DEST is on your PATH."
-}
+  dest="$HOME/.local/bin"
+  mkdir -p "$dest"
+  cp "$build_dir/target/release/obscura" "$build_dir/target/release/obscura-worker" "$dest/"
+  echo "==> Installed to $dest/obscura (+ obscura-worker)"
+  echo "    Make sure $dest is on your PATH."
+)
 
 # ---------------------------------------------------------------------------
-# Chrome DevTools CLI (chrome-devtools-mcp) — on-demand DevTools debugging CLI
+# Chrome DevTools CLI (chrome-devtools-mcp)
 # ---------------------------------------------------------------------------
 install_chrome_devtools() {
   if command -v chrome-devtools >/dev/null 2>&1; then
@@ -475,10 +377,7 @@ install_chrome_devtools() {
 }
 
 # ---------------------------------------------------------------------------
-# agent のツール (yomiyasu) — 版と置き場は home-server の agent-tools updater
-# (systemd/agent-tools/tools.yaml と 1 日 1 回の timer) が持つ。ここは版を持たず、
-# updater が入っていれば 1 回実行するだけ。updater は downgrade を拒否するので、
-# 流し直しても版は下がらない。
+# Agent tools (yomiyasu) — versioned by home-server's agent-tools-update
 # ---------------------------------------------------------------------------
 install_agent_tools() {
   updater="$HOME/.local/bin/agent-tools-update"
@@ -492,16 +391,13 @@ install_agent_tools() {
 
 # ---------------------------------------------------------------------------
 
-# 子プロセス起動用の入口。step を 1 つ実行して終わる (下の runner が使う)
 if [ "${1:-}" = "--run-step" ]; then
   "$2"
   exit 0
 fi
 
-# 各 installer は子プロセスで隔離実行する。理由は 2 つ:
-# 1 つの失敗が残り全部を巻き添えにしない (失敗は集計して最後に非0で返す)。
-# `fn || …` の条件文脈は関数内の set -e を無効にするが、子プロセスなら
-# installer 内部の fail-fast がそのまま生きる。
+# Run each step in a child process so a single failure does not abort remaining
+# steps while preserving fail-fast `set -e` semantics inside each step.
 failed=""
 for step in install_agent_clis install_mux install_pen install_delta \
   install_rbw install_obscura install_chrome_devtools install_agent_tools; do

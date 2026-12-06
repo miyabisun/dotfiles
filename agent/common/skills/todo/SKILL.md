@@ -27,7 +27,7 @@ agentが実行する作業の登録は [task-creator](../task-creator/SKILL.md)�
 1. `todo_list` で未完了のToDoを読み、同じ用事があるか探す。
    あれば新規に作らず、そのToDoのIDとタイトルを示す。
 2. `todo_add` で登録する。人間が一覧を見て気が重くならないよう、軽く緩い表現にする。
-   - `title`: スマホでひと目で読める短い1行（目安 20〜30 字）。括弧書きの補足・版番号・コマンド・技術詳細は詰め込まない（例: `個人 AWS アカウントを作る`、`local-llm のメモリを替える`）。
+   - `title`: スマホでひと目で読める短い1行（目安 20〜30 字）。括弧書きの補足・バージョン番号・コマンド・技術詳細は詰め込まない（例: `個人 AWS アカウントを作る`、`local-llm のメモリを替える`）。
    - `url`: 開いてすぐ作業できるページ (`http(s)`)。会話に出たものだけを入れ、推測で埋めない。
    - `due`: 期日が指定されたときだけ `YYYY-MM-DD` で入れる。
    - `source`: 短い登録元（例: `Codex`、`agy`）。ホスト名やタスクIDの羅列は付けない。不要なら空でよい。
@@ -42,15 +42,4 @@ userが終わったと言ったToDoは `todo_complete`、内容の変更は `tod
 
 ## 接続
 
-MCPのURLはマシンごとの設定に登録し、dotfilesのテンプレートへ入れない。
-todo-listはhomeserverの5009番で動く。
-homeserverでは `http://127.0.0.1:5009/mcp`、agent-hubなど別のマシンでは
-`http://192.168.1.100:5009/mcp` を使う。
-未登録なら次で追加し、`codex mcp get todo_list` や `agy mcp list` で接続を確かめる。
-追加したMCPのツールは次のsessionから使える。今のsessionでは同じURLへ
-MCPのHTTP（`initialize` → `tools/call`）で直接問い合わせてよい。
-
-```sh
-codex mcp add todo_list --url <MCP URL>
-agy mcp add todo-list <MCP URL>
-```
+`todo-list` は homeserver の `:5009` で動く（同居時は `http://127.0.0.1:5009/mcp`、別マシンからは `http://<homeserver>:5009/mcp`）。マシン固有の登録手順は [agent/README.md](../../../README.md#マシン固有の-http-mcp-登録) に従う（未反映セッションでは同じ URL へ MCP HTTP `initialize` → `tools/call` で直接問い合わせてよい）。

@@ -21,7 +21,7 @@ agent-talk は、人間が Tailscale/HTTPS 経由で Herdr 内の pane へメッ
 
 - Codex（Herdr に会話の記録が報告されている時）: ブラウザの「会話」が
   CLI の会話履歴を読む。
-- それ以外（Antigravity CLI・Grok など）: 「会話」は Herdr が保持する端末の出力である。
+- それ以外（Antigravity CLI など）: 「会話」は Herdr が保持する端末の出力である。
   人は画面の行をそのまま遡って読む。
 
 端末の出力で読まれる時は、長い出力やツールの表示の後に、結論・結果・次に要る事を

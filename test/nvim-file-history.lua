@@ -45,5 +45,5 @@ end
 local ok, err = xpcall(check, debug.traceback)
 vim.fn.delete(scratch, 'rf')
 if not ok then io.stderr:write(err .. '\n'); vim.cmd('cquit 1') end
-print('session file history checks passed')
+io.write('session file history checks passed\n')
 vim.cmd('qa!')

@@ -99,7 +99,6 @@ fi
 printf '%s\n' "$url" >>"$INSTALL_APPS_TEST_LOG"
 case "$url" in
   https://chatgpt.com/codex/install.sh) command_name=codex ;;
-  https://x.ai/cli/install.sh) command_name=grok ;;
   https://github.com/miyabi-sunny-side/mux-cli/releases/latest)
     test "$write_out" = '%{url_effective}'
     test -n "$follow_redirects"
@@ -229,19 +228,18 @@ PATH="$fake_bin:$fake_home/.local/bin:/usr/bin:/bin" \
   TMPDIR="$tmp_dir" \
   bash "$repo_root/bin/install-apps" >"$test_root/first-run.out"
 
-if grep -Fq "https://cursor.com/install" "$log"; then
-  echo "install-apps must not fetch the Cursor installer" >&2
+if grep -Fq "https://cursor.com/install" "$log" || grep -Fq "https://x.ai/cli/install.sh" "$log"; then
+  echo "install-apps must not fetch retired Cursor or Grok installers" >&2
   exit 1
 fi
 grep -Fx "https://chatgpt.com/codex/install.sh" "$log" >/dev/null
-grep -Fx "https://x.ai/cli/install.sh" "$log" >/dev/null
 grep -Fx -- "--proto" "$args_log" >/dev/null
 grep -Fx -- "=https" "$args_log" >/dev/null
 grep -Fx -- "--tlsv1.2" "$args_log" >/dev/null
 grep -Fx -- "-fsSL" "$args_log" >/dev/null
 test ! -e "$fake_home/.local/bin/cursor-agent"
+test ! -e "$fake_home/.local/bin/grok"
 test -x "$fake_home/.local/bin/codex"
-test -x "$fake_home/.local/bin/grok"
 test -x "$fake_home/.local/bin/mux"
 test "$("$fake_home/.local/bin/mux" --version)" = "mux 0.1.1"
 test -x "$fake_home/.local/bin/pen"
@@ -258,12 +256,11 @@ PATH="$fake_bin:$fake_home/.local/bin:/usr/bin:/bin" \
   bash "$repo_root/bin/install-apps" >"$test_root/second-run.out"
 
 test "$(grep -Fc 'https://cursor.com/install' "$log")" -eq 0
+test "$(grep -Fc 'https://x.ai/cli/install.sh' "$log")" -eq 0
 test "$(grep -Fc 'https://chatgpt.com/codex/install.sh' "$log")" -eq 1
-test "$(grep -Fc 'https://x.ai/cli/install.sh' "$log")" -eq 1
 test "$(grep -Fc 'https://github.com/miyabi-sunny-side/mux-cli/releases/latest' "$log")" -eq 1
 test "$(grep -Fc 'mux-linux-x86_64.tar.gz' "$log")" -eq 2
 grep -F "Codex CLI already installed" "$test_root/second-run.out" >/dev/null
-grep -F "Grok CLI already installed" "$test_root/second-run.out" >/dev/null
 grep -F "Updating mux via mux update" "$test_root/second-run.out" >/dev/null
 test "$(grep -Fxc update "$mux_log")" -eq 1
 grep -F "pen v0.1.3 already installed" "$test_root/second-run.out" >/dev/null
@@ -284,10 +281,9 @@ if grep -Fq "https://cursor.com/install" "$test_root/linux-curl.log"; then
   exit 1
 fi
 grep -Fx "https://chatgpt.com/codex/install.sh" "$test_root/linux-curl.log" >/dev/null
-grep -Fx "https://x.ai/cli/install.sh" "$test_root/linux-curl.log" >/dev/null
 test ! -e "$linux_home/.local/bin/cursor-agent"
+test ! -e "$linux_home/.local/bin/grok"
 test -x "$linux_home/.local/bin/codex"
-test -x "$linux_home/.local/bin/grok"
 test "$("$linux_home/.local/bin/mux" --version)" = "mux 0.1.1"
 test -z "$(find "$linux_tmp" -mindepth 1 -print -quit)"
 
@@ -331,7 +327,6 @@ prepare_mux_case() {
 
   mkdir -p "$home/.local/bin" "$tmp"
   cp "$fake_home/.local/bin/codex" "$home/.local/bin/codex"
-  cp "$fake_home/.local/bin/grok" "$home/.local/bin/grok"
 }
 
 darwin_home="$test_root/darwin-home"

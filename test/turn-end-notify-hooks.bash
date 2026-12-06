@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Contract: every runtime's turn-end hook announces an ordinary completion,
-# stays silent for Codex subagent threads and Grok non-completion Stops, and
-# fails open to the normal notice on unrecognizable payloads.
+# Contract: Codex's turn-end hook announces an ordinary completion, stays silent
+# for subagent threads, and fails open to the normal notice on unrecognizable
+# payloads.
 set -euo pipefail
 
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -11,11 +11,9 @@ trap 'rm -rf "$test_root"' EXIT
 fake_home="$test_root/home"
 fake_bin="$test_root/bin"
 event_log="$test_root/events.log"
-mkdir -p "$fake_home/.codex/sessions" \
-  "$fake_home/.grok/sessions" "$fake_home/.local/bin" "$fake_bin"
+mkdir -p "$fake_home/.codex/sessions" "$fake_home/.local/bin" "$fake_bin"
 ln -s "$repo_root/agent/codex/hooks/notify-turn-end.sh" \
   "$fake_home/.local/bin/notify-turn-end.sh"
-ln -s "$repo_root/agent/grok/hooks" "$fake_home/.grok/hooks"
 
 cat >"$fake_bin/emitter" <<'EMITTER'
 #!/usr/bin/env bash
@@ -43,13 +41,6 @@ run_codex() {
     bash "$fake_home/.local/bin/notify-turn-end.sh" "$1"
 }
 
-run_grok() {
-  HOME="$fake_home" TURN_END_EMITTER="$fake_bin/emitter" \
-    TURN_END_TEST_LOG="$event_log" \
-    bash "$fake_home/.grok/hooks/stop-turn-end.sh" <<<"$1"
-}
-
-# Codex: a parent thread announces; a subagent thread stays silent.
 : >"$event_log"
 run_codex '{"thread-id":"parent-final","last-assistant-message":"delivery complete"}'
 assert_event 'codex success'
@@ -65,18 +56,5 @@ assert_silent 'Codex subagent announced completion'
 : >"$event_log"
 run_codex 'not-json'
 assert_event 'codex success'
-
-# Grok: only end_turn announces; session-end Stops stay silent.
-: >"$event_log"
-run_grok '{"reason":"end_turn","sessionId":"session-final"}'
-assert_event 'grok success'
-
-: >"$event_log"
-run_grok 'not-json'
-assert_event 'grok success'
-
-: >"$event_log"
-run_grok '{"reason":"channel_closed","sessionId":"session-final"}'
-assert_silent 'Grok non-completion Stop announced completion'
 
 echo 'turn-end notify hooks contract: ok'

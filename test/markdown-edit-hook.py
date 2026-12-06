@@ -104,28 +104,13 @@ sys.exit(int(os.environ["LINT_STATUS"]))
                              [{"argv": ["--json", target], "cwd": str(docs)}] * 6)
             self.assertEqual(sorted(p.name for p in work.iterdir()), ["calls", "docs", "lint"])
 
-    def test_grok_reports_diagnostics_to_log(self):
-        event = {"tool_name": "search_replace", "tool_input": {"file_path": "note.md"}}
-        with tempfile.TemporaryDirectory() as tmp:
-            result = subprocess.run([str(ROOT / "agent/grok/hooks/yomiyasu-lint-markdown.sh")],
-                input=json.dumps(event), text=True, capture_output=True,
-                env={**os.environ, "GROK_HOME": tmp, "YOMIYASU_LINT": "/missing/lint"})
-            self.assertEqual(result.returncode, 0)
-            self.assertEqual(result.stdout, "")
-            self.assertIn("未実行", (Path(tmp) / "logs/markdown-lint.log").read_text())
-
-    def test_each_runtime_wires_an_existing_hook_script(self):
+    def test_codex_wires_an_existing_hook_script(self):
         codex = json.loads((ROOT / "agent/codex/hooks.json").read_text())
-        grok = json.loads((ROOT / "agent/grok/hooks/markdown.json").read_text())
-        wired = {
-            "codex": [h["command"] for e in codex["hooks"]["PostToolUse"] for h in e["hooks"]],
-            "grok": [h["command"] for e in grok["hooks"]["PostToolUse"] for h in e["hooks"]],
-        }
-        for runtime, commands in wired.items():
-            lint = [c for c in commands if "lint-markdown" in c]
-            self.assertEqual(len(lint), 1, f"{runtime}: {commands}")
-            script = ROOT / "agent" / runtime / "hooks" / lint[0].rstrip('"').rsplit("/", 1)[-1]
-            self.assertTrue(os.access(script, os.X_OK), f"{runtime} wires missing {script}")
+        commands = [h["command"] for e in codex["hooks"]["PostToolUse"] for h in e["hooks"]]
+        lint = [c for c in commands if "lint-markdown" in c]
+        self.assertEqual(len(lint), 1, f"codex: {commands}")
+        script = ROOT / "agent/codex/hooks" / lint[0].rstrip('"').rsplit("/", 1)[-1]
+        self.assertTrue(os.access(script, os.X_OK), f"codex wires missing {script}")
 
 
 if __name__ == "__main__":

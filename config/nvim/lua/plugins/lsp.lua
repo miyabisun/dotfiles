@@ -6,17 +6,7 @@ return {
     dependencies = {
       {
         "williamboman/mason.nvim",
-        config = function()
-          require("mason").setup({
-            ensure_installed = {
-              "lua-language-server",
-              "clojure-lsp",
-              "yaml-language-server",
-              "typescript-language-server",
-              "json-lsp",
-            },
-          })
-        end,
+        opts = {},
       },
     },
     config = function()

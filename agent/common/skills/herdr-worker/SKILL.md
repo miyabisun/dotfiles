@@ -8,7 +8,7 @@ description: >-
 # herdr-worker
 
 依頼元はworkerを起動し、作業を渡し、成果を確かめて片付けるまでを持つ。
-workerの質問・入力待ち・承認ダイアログには依頼元が答え、userを承認ゲートにしない。
+workerの質問・入力待ち・承認ダイアログには依頼元が答え、userに承認待ちを回さない。
 herdr CLIの細部は `herdr --skill` に従う。
 
 | 実行先 | herdr | worker の cwd |
@@ -17,7 +17,7 @@ herdr CLIの細部は `herdr --skill` に従う。
 | homeserver | ローカル | `~/projects/household/workers` |
 
 依頼元とworkerはagent-hubに置く。本番のhomeserverにはagentを置かない。
-homeserver向けのタスクも、agent-hubのworkerが `ssh homeserver` で本番に触って進める。
+homeserver向けのタスクもagent-hubのworkerが `ssh homeserver` で本番に触って進める。
 homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡す。
 
 ## 起動して渡す
@@ -34,7 +34,7 @@ homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡�
 
 ## 見届ける
 
-- 待機が戻ったら、成果を一次情報（台帳・Git・CI・実機）で確かめる。workerの自己申告だけで完了にしない。
+- 待機が戻ったら、成果を一次情報（task-server・Git・CI・実機）で確かめる。workerの自己申告だけで完了にしない。
 - 止まっていたら `herdr agent read <名前> --source recent-unwrapped --lines 120` で画面を読む。
   質問には答え、続ければ済むなら続行を促して再び待つ。不足は同じworkerへ追加で依頼する。
 - workerが終了した・応答しないときは、成果と残った作業先を確かめてから起動し直す。

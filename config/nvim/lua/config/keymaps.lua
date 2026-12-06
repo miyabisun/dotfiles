@@ -1,6 +1,3 @@
--- Keymaps are automatically loaded on the VeryLazy event
--- Default keymaps that are always set: https://github.com/LazyVim/LazyVim/blob/main/lua/lazyvim/config/keymaps.lua
-
 local map = vim.keymap.set
 local file_history = require("config.file_history")
 
@@ -52,7 +49,6 @@ map("n", "zv", "<C-w>v", { desc = "Split window vertically" })
 map("n", "zs", "<C-w>s", { desc = "Split window horizontally" })
 
 -- zt: Add current line to quickfix as a TODO, in a 5-line bottom window.
--- Theme picker moved off this key (still available as :Theme).
 map("n", "zt", function()
   vim.fn.setqflist({ {
     filename = vim.api.nvim_buf_get_name(0),

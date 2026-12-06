@@ -47,40 +47,34 @@ done
 CONTEXT="${PWD##*/}"
 [[ -n "${CONTEXT}" ]] || CONTEXT="project"
 
-# 完了通知は workspace が静穏になったときだけ出す。複数 agent の作業
-# の途中では誰かが working なので黙り、最後のターンが終わって全員 done/idle
-# になった1回だけ鳴る。判定不能 (herdr/jq/env の欠落・照会失敗) は従来どおり
-# 通知する — herdr の不調で完了通知が消える方を避ける (fail-open)。
+# Emit completion notices only when the workspace is quiescent so multi-agent
+# workflows ring once at the end. Fail open if Herdr or jq cannot be queried.
 workspace_quiescent() {
     [[ -n "$HERDR_BIN" && -x "$HERDR_BIN" ]] || return 0
     [[ -n "$JQ_BIN" && -x "$JQ_BIN" ]] || return 0
     [[ -n "${HERDR_PANE_ID:-}" && -n "${HERDR_WORKSPACE_ID:-}" ]] || return 0
     local agents statuses
     agents="$("$HERDR_BIN" agent list 2>/dev/null)" || return 0
-    # $ws / $self は jq 側の変数 (shell 展開ではない)
+    # $ws / $self are jq variables, not shell expansions.
     # shellcheck disable=SC2016
     statuses="$(printf '%s' "$agents" | "$JQ_BIN" -r \
         --arg ws "$HERDR_WORKSPACE_ID" --arg self "$HERDR_PANE_ID" '
         .result.agents[]?
         | select(.workspace_id == $ws and .pane_id != $self)
         | .agent_status' 2>/dev/null)" || return 0
-    # unknown は「herdr が判定できた結果」なので静穏には数えない。
     case "$statuses" in
         *working* | *blocked* | *unknown*) return 1 ;;
     esac
     return 0
 }
 
-# success 通知の主語は workspace label (= user が見る session 名)。通知は
-# workspace 全体の静穏化を表すので、単位も名前も workspace に合わせる。
-# 解決できなければ workspace id、id も無ければ cwd basename — 名前解決の
-# 失敗を通知の消失に波及させない。呼ぶのは実際に通知するときだけ。
+# Prefer the Herdr workspace label, falling back to workspace ID or cwd basename.
 workspace_display_name() {
     if [[ -n "${HERDR_WORKSPACE_ID:-}" ]]; then
         if [[ -n "$HERDR_BIN" && -x "$HERDR_BIN" && -n "$JQ_BIN" && -x "$JQ_BIN" ]]; then
             local workspaces label
             if workspaces="$("$HERDR_BIN" workspace list 2>/dev/null)"; then
-                # $ws は jq 側の変数 (shell 展開ではない)
+                # $ws is a jq variable, not a shell expansion.
                 # shellcheck disable=SC2016
                 label="$(printf '%s' "$workspaces" | "$JQ_BIN" -r \
                     --arg ws "$HERDR_WORKSPACE_ID" '
@@ -99,8 +93,8 @@ workspace_display_name() {
     printf '%s' "$CONTEXT"
 }
 
-# MOCA_URL があれば /notify に通知する (moca-server が喋る。失敗は無視)
-# 確認待ち・許可待ち・異常終了は静穏と無関係に人間の対応が要るので常に通知する
+# Post to MOCA_URL/notify when configured. Waiting, permission, and abnormal
+# exits require human attention and bypass the quiescence check.
 NOTIFY=1
 if [[ "$STATUS" == "success" ]] && ! workspace_quiescent; then
     NOTIFY=0

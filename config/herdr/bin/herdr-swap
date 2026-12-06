@@ -4,9 +4,9 @@
 Usage: herdr-swap tab previous|next
        herdr-swap workspace previous|next
 
-herdr socket API (tab.move / workspace.move) の insert_index は「削除前の
-並びに対する位置」なので、next は現在位置+2、previous は現在位置-1 になる。
-端では wrap せず成功 no-op。障害時は stderr に理由を出して nonzero で返す。
+herdr socket API (tab.move / workspace.move) defines insert_index relative to
+the pre-removal list, so next is index + 2 and previous is index - 1. Boundary
+requests succeed as silent no-ops; errors report to stderr and return nonzero.
 """
 import json
 import os

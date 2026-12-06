@@ -10,8 +10,6 @@ test_root="$(mktemp -d)"
 trap 'rm -rf "$test_root"' EXIT
 
 test -x "$mux_bin" || { echo 'tmux-mux must be executable' >&2; exit 1; }
-grep -Fq 'link "config/tmux/bin/tmux-mux" "$HOME/.local/bin"' "$repo_root/bin/install"
-grep -Fq 'link "config/tmux/bin/tmux-session-picker" "$HOME/.local/bin"' "$repo_root/bin/install"
 
 fake_bin="$test_root/bin"
 fake_home="$test_root/home"

@@ -40,7 +40,7 @@ cp "$SOURCE_ROOT/agent/common/bin/notify-file-permission.sh" \
 chmod 0755 "$RUNTIME_BIN/emit-turn-end.sh" \
     "$RUNTIME_BIN/notify-file-permission.sh"
 
-# 旧 peer 通信と退役した Claude 向け reporter は廃止済み。PATH に残っていれば撤去する。
+# Clean up stale executables in ~/.local/bin if present on existing hosts.
 rm -f "$RUNTIME_BIN/agent-talk-peer"
 rm -f "$RUNTIME_BIN/herdr-addr"
 rm -f "$RUNTIME_BIN/herdr-claude-agent-state.sh"

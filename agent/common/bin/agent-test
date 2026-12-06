@@ -70,7 +70,7 @@ def problem(root, committing=False):
 
 
 def commands(command, cwd):
-    # ponytail: recognize direct shell commands; wrappers/scripts are outside this hook's scope.
+    # Recognize direct shell commands; wrappers/scripts are outside this hook's scope.
     lexer = shlex.shlex(command, posix=True, punctuation_chars=";&|\n")
     lexer.whitespace = " \t\r"
     lexer.whitespace_split = True

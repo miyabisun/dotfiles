@@ -12,40 +12,48 @@ agent/
 │   ├── hooks/ + hooks.json
 │   ├── config.toml
 │   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
-├── grok/            # Grok CLI only
-│   ├── hooks/       # lifecycle + guards (JSON + shell adapters)
-│   └── config.toml  # portable template → seed ~/.grok/config.toml
 └── antigravity/     # Antigravity CLI (agy) only
     └── mcp_config.json  # portable template → seed ~/.gemini/config/mcp_config.json
 ```
 
-`bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）:
+`bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）。
 
 | home 側 | source 側 |
 |---|---|
-| `~/.agents/skills`, `~/.grok/skills` | `agent/common/skills` |
-| `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, `~/.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` |
-| `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json` | `agent/codex/*` |
-| `~/.grok/hooks` | `agent/grok/hooks` |
+| `~/.agents/skills` | `agent/common/skills` |
+| `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` |
+| `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json`, `~/.codex/herdr-agent-state.sh` | `agent/codex/*` |
 | `~/.config/cd4a/config.json` | `config/cd4a/config.json` |
 | `~/.local/bin/{agent-test,bump-tag,cd4a,review,with-timeout,yomiyasu-lint}` | `agent/common/bin/*` |
 
-次の設定は machine-local なコピーとして配置する:
+次の設定は machine-local なコピーとして配置する。
 
 | home 側 | 初期コピー元 |
 |---|---|
 | `~/.codex/config.toml` | `agent/codex/config.toml` |
-| `~/.grok/config.toml` | `agent/grok/config.toml` |
 | `~/.gemini/config/mcp_config.json` | `agent/antigravity/mcp_config.json` |
 
-未作成の設定（agy 初回起動で作られる空の `mcp_config.json` を含む）を seed し、旧 symlink は内容を保ってコピーへ変換する。既存の通常ファイルは保持したまま、廃止済みの peer MCP テーブルや旧 UI ロール定義だけを除去する。テンプレートの後続変更は [config-merge](common/skills/config-merge/SKILL.md) で同期する。
+未作成の設定（agy 初回起動で作られる空の `mcp_config.json` を含む）を seed し、旧 symlink は内容を保ってコピーへ変換する。既存の通常ファイルは保持したまま、廃止済みの MCP エントリ（`agent-talk`・`gpu-switch`）や旧 UI ロール定義だけを除去する。テンプレートの後続変更は [config-merge](common/skills/config-merge/SKILL.md) で同期する。
 
-## Antigravity CLI（agy）・記憶・MCP
+## 共有規約・記憶・MCP・レビュー
 
-- **共有規約・スキル**: `~/.gemini/AGENTS.md` が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。
+- **共有規約・スキル**: `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。
 - **共有メモリ**: 全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。
-- **MCP**: テンプレートには接続先不要の `obscura` だけを入れ、`task-server`・`todo-list`・`video-desk`・`label-server`・OrcaServer（[orca-mcp.md](orca-mcp.md)）等はマシンごとに登録する。
 - **委譲とレビュー**: 別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy）を使う。
+
+### マシン固有の HTTP MCP 登録
+
+共有テンプレートには接続先不要の `obscura`（と Codex 用の `openaiDeveloperDocs`）だけを入れ、LAN / localhost の Streamable HTTP MCP は利用マシンごとに登録する（ホスト名・私設 IP・資格情報を `dotfiles` へ取り込まない）。
+
+- **Codex（`~/.codex/config.toml`）**: `codex mcp add` は既存サーバーの `required = false` を落とすため使わず、`[mcp_servers.<name>]` と `url = "<MCP URL>"` を手動で追記し、`codex --strict-config --version` で検証する。
+- **Antigravity CLI（`~/.gemini/config/mcp_config.json`）**: `agy mcp add <name> "<MCP URL>"` で追加し、`agy mcp list` で確認する。
+
+| サービス | 同居マシン | 別マシン（LAN / Tailscale） | 対応スキル |
+|---|---|---|---|
+| `video-desk` | `http://127.0.0.1:5018/mcp` | `http://<agent-hub>:5018/mcp` | [video-desk-queue](common/skills/video-desk-queue/SKILL.md) |
+| `label-server` | `http://127.0.0.1:5006/mcp` | `http://<homeserver>:5006/mcp` | [label-print](common/skills/label-print/SKILL.md) |
+| `todo-list` | `http://127.0.0.1:5009/mcp` | `http://<homeserver>:5009/mcp` | [todo](common/skills/todo/SKILL.md) |
+| `orca-server` | `http://127.0.0.1:3000/mcp` | `http://<homeserver>:<port>/mcp` | [orca-plate](common/skills/orca-plate/SKILL.md), [orca-material](common/skills/orca-material/SKILL.md) |
 
 ## 開発スキル構成と品質フロー
 
@@ -74,17 +82,17 @@ agent/
 
 ## 実行環境・常駐サービス連携
 
-- **完了通知**: `~/.local/bin/emit-turn-end.sh` が同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止し、Grok は `agent/grok/hooks` で所有して Claude/Cursor 互換 hook を切る）。
+- **完了通知**: `~/.local/bin/emit-turn-end.sh` が同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。
 - **agent-talk**: ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon（配備は `miyabisun/home-server` の `systemd/agent-talk/`）。受信側の扱いは [agent-talk](common/skills/agent-talk/SKILL.md)。
-- **GPU と成果物**: `agent-hub` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 専有）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。
+- **GPU と成果物**: `agent-hub` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。
 
-## エージェント共通のテストゲート（`agent-test`）
+## テスト確認（`agent-test`）
 
 Codex の `~/.codex/hooks.json`（PreToolUse / Stop）へ `agent-test hook` を登録し、`agent-test run -- <検証コマンド>`（この repo では `agent-test run -- bin/check`）の通過記録が無い直接 `git commit` や未検証終了をブロックする。中断時は `agent-test pause`、統合済み worktree を削除する直前は `agent-test finish` を使う。
 
 ## Markdown lint（`yomiyasu-lint`）
 
-編集後 hook（`common/bin/yomiyasu-lint-markdown`）が変更された `.md` に `yomiyasu-lint --json` を実行する（Codex は `PostToolUse.additionalContext` へ返却、Grok は `~/.grok/logs/markdown-lint.log` へ保存）。shell や MCP 経由で編集した場合は担当者が直接 `yomiyasu-lint <file>` を実行する。隔離検証は `python3 -B test/markdown-edit-hook.py` と `python3 -B test/yomiyasu-lint.py`。
+編集後 hook（`common/bin/yomiyasu-lint-markdown`）が変更された `.md` に `yomiyasu-lint --json` を実行し、Codex の `PostToolUse.additionalContext` へ返す。shell や MCP 経由で編集した場合は担当者が直接 `yomiyasu-lint <file>` を実行する。隔離検証は `python3 -B test/markdown-edit-hook.py` と `python3 -B test/yomiyasu-lint.py`。
 
 ## 新しい agent tool を足す
 

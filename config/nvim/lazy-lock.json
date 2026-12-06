@@ -16,7 +16,6 @@
   "nvim-lspconfig": { "branch": "master", "commit": "dd1c9b802c943278179a5d819369cda085b79d45" },
   "nvim-paredit": { "branch": "master", "commit": "b6ba636874a3115d944e35746444724240568aca" },
   "nvim-treesitter": { "branch": "master", "commit": "cf12346a3414fa1b06af75c79faebe7f76df080a" },
-  "nvim-web-devicons": { "branch": "master", "commit": "dfbfaa967a6f7ec50789bead7ef87e336c1fa63c" },
   "openscad.nvim": { "branch": "main", "commit": "31c946cdc6895339ae523b9136a5017b0f7339aa" },
   "smart-splits.nvim": { "branch": "master", "commit": "ba2850ff3d3b09785a7105c69d06a12117d4b97d" },
   "tabspaces.nvim": { "branch": "main", "commit": "479c729f0a9be8064a1c4653ae3ae9de65451029" },

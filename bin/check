@@ -3,7 +3,7 @@
 set -euo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 shopt -s nullglob
-checks=(test/*.py test/*.bash)
+checks=(test/*.py test/*.bash test/*.js test/*.lua)
 if ((${#checks[@]} == 0)); then
   echo 'check: no tests found' >&2
   exit 1
@@ -13,5 +13,7 @@ for check in "${checks[@]}"; do
   case "$check" in
     *.py) python3 -B "$check" ;;
     *.bash) bash "$check" ;;
+    *.js) node --test "$check" ;;
+    *.lua) nvim --headless -u NONE -i NONE -n "+luafile $check" "+cquit 1" ;;
   esac
 done

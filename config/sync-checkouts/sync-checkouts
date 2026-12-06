@@ -1,19 +1,13 @@
 #!/bin/sh
-# 常設 checkout を origin の先端へ ff で追従させ、未適用の SHA の有効化を呼ぶ。
-#
-# merge worker は origin の default branch へ push するが、稼働中の checkout
-# (dotfiles/master、knowledge/main、…) は何もしなければ古いまま残る。
-# この script はその差を埋める git 版 watchtower で、systemd timer から呼ばれる。
+# Fast-forward persistent checkouts to their upstream branch and run an optional
+# activation command once per newly reached commit.
 #
 # usage: sync-checkouts <list>
-#   list は 1 行 1 entry、tab 区切りで `<dir>\t<activation>`。
-#   dir の先頭 `~/` は $HOME へ展開する。activation は dir を cwd に `sh -c` で
-#   走らせる shell 文字列で、`-` なら何もしない。
-#
-# 安全側に倒す条件 (いずれも skip して次の entry へ進む):
-#   dir が無い / git checkout でない / 追跡 file の変更 / detached / upstream 無し / ff できない
-# 未追跡 file だけなら止めない。それを上書きする ff は git が拒むので not-ff になる。
-# 1 entry の失敗は他を止めない。activation 失敗は次回に再試行する。
+#   Each non-empty, non-comment line is `<dir>\t<activation>`. A leading `~/`
+#   expands to $HOME; `-` means no activation command.
+#   Skips missing directories, non-git paths, tracked modifications, detached
+#   HEADs, missing upstreams, and non-fast-forward updates. Failed activations
+#   retry on the next run.
 set -u
 
 state="$HOME/.local/state/sync-checkouts"
@@ -30,7 +24,7 @@ log() { # <dir> <status> [detail]
 
 sync_one() { # <dir> <activation>
 	dir=$1; act=$2
-	# list に書かれた literal の ~/ を $HOME へ (shell の展開は通っていない)
+	# Expand literal leading ~/ from the list file.
 	# shellcheck disable=SC2088
 	case $dir in "~/"*) dir="$HOME/${dir#"~/"}" ;; esac
 

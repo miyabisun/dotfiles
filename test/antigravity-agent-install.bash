@@ -68,14 +68,14 @@ if [ "$before" != "$(snapshot "$fresh")" ]; then
   exit 1
 fi
 
-# 2. agy's first run leaves an empty mcp_config.json: treat it as unseeded.
+# 2. agy's first run leaves an empty or whitespace-only mcp_config.json: treat it as unseeded.
 empty="$test_root/empty"
 mkdir -p "$empty/.gemini/config"
-: >"$empty/.gemini/config/mcp_config.json"
+printf '  \n\t\n' >"$empty/.gemini/config/mcp_config.json"
 run_install "$empty"
 assert_seeded "$empty"
 
-# 3. A registered config is kept byte for byte.
+# 3. A registered config without retired servers is kept byte for byte.
 kept="$test_root/kept"
 mkdir -p "$kept/.gemini/config"
 printf '{"mcpServers":{"local":{"serverUrl":"http://example.invalid/mcp"}}}' \
@@ -83,6 +83,35 @@ printf '{"mcpServers":{"local":{"serverUrl":"http://example.invalid/mcp"}}}' \
 kept_before="$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
 run_install "$kept"
 test "$kept_before" = "$(sha256sum <"$kept/.gemini/config/mcp_config.json")"
+
+# 3b. Retired gpu-switch / agent-talk MCP entries are removed while keeping local entries.
+retired_mcp="$test_root/retired-mcp"
+mkdir -p "$retired_mcp/.gemini/config"
+cat >"$retired_mcp/.gemini/config/mcp_config.json" <<'JSON'
+{
+  "mcpServers": {
+    "gpu-switch": {
+      "serverUrl": "http://127.0.0.1:5019/mcp"
+    },
+    "local": {
+      "serverUrl": "http://example.invalid/mcp"
+    }
+  }
+}
+JSON
+run_install "$retired_mcp"
+python3 - "$retired_mcp/.gemini/config/mcp_config.json" <<'PY'
+import json, pathlib, sys
+servers = json.loads(pathlib.Path(sys.argv[1]).read_text())["mcpServers"]
+assert set(servers) == {"local"}, servers
+PY
+
+# 3c. Non-object JSON in mcp_config.json does not crash bin/install.
+non_obj="$test_root/non-obj"
+mkdir -p "$non_obj/.gemini/config"
+printf '[]\n' >"$non_obj/.gemini/config/mcp_config.json"
+run_install "$non_obj"
+test "$(cat "$non_obj/.gemini/config/mcp_config.json")" = '[]'
 
 # 5. Retired symlinks ~/.gemini/config/{rules,agents} pointing to this checkout
 # are removed, while user-managed directories are preserved.

@@ -43,13 +43,13 @@ Keep the checkout in place while using its linked settings.
 | Local commands | Helpers are installed under `~/.local/bin`; see below |
 | Checkout sync | With `~/.config/sync-checkouts.list`, a user timer fast-forwards the listed checkouts; see [Checkout sync](docs/utilities.md#checkout-sync) |
 
-Codex's `config.toml`, Grok's `config.toml`, and the Antigravity CLI's `mcp_config.json` are local copies.
+Codex's `config.toml` and the Antigravity CLI's `mcp_config.json` are local copies.
 They are seeded from `agent/` only when absent (an empty `mcp_config.json` counts as absent).
 A legacy link to the matching template is converted to a copy with its contents preserved.
-Existing local settings are kept. Retired agent-talk peer MCP tables are removed.
+Existing local settings are kept. Retired MCP entries (`agent-talk`, `gpu-switch`) and retired role tables are removed.
 Use the [config-merge skill](agent/common/skills/config-merge/SKILL.md) to sync later template changes.
 
-Codex, Grok, and the Antigravity CLI (`agy`) read the shared rules through `~/.codex/AGENTS.md`, `~/.grok/AGENTS.md`, and `~/.gemini/AGENTS.md`; see [Antigravity CLI](agent/README.md#antigravity-cliagy).
+Codex and the Antigravity CLI (`agy`) read the shared rules through `~/.codex/AGENTS.md` and `~/.gemini/AGENTS.md`; see [agent configuration](agent/README.md).
 
 Shell settings outside the managed block are preserved.
 Broken or duplicate block markers stop shell-file updates; correct them before retrying.
@@ -82,7 +82,7 @@ If an update fails, keep existing data and inspect the reported conflict before 
 | Rust toolchain through rustup | [Rust toolchain](docs/utilities.md#rust-toolchain) |
 | Bitwarden-backed secrets, SSH keys, and env files | [Bitwarden commands](docs/utilities.md#bitwarden-commands) |
 
-Local helpers include `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, and tmux launchers.
+Local helpers include `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, `herdr-swap`, and `tmux-mux`.
 Some use separately installed applications; their source and setup are linked above.
 `bin/install-apps` installs optional CLIs.
 Review each script before running it.

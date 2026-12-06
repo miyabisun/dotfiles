@@ -1,5 +1,0 @@
-#!/usr/bin/env bash
-# Compat wrapper: prefix+Space / prefix+C-b now use tmux-mux picker.
-set -euo pipefail
-root="$(cd "$(dirname "$0")" && pwd)"
-exec "$root/tmux-mux" picker
