@@ -33,6 +33,6 @@ description: >-
 4. 名前を既定へ戻す依頼なら `--clear`（`herdr pane rename --clear <pane_id>` / `herdr agent rename --clear <pane_id>`）を使う。
 5. 変更後の名前（と `task-server` 上で対応する `project` / `tag`・`ready` 件数）を 1〜2 行で返す。
 
-## task-work からの参照（対象推定）
+## task-work / task-creator からの参照（対象推定）
 
-対象プロジェクトやタグを省略してタスク実行を頼まれたときは、取得した現在名を `task_list(ready_only=true)` の `project`（末尾 repo 名や部分一致）および `tag` と照合し、候補を一意に絞る。未命名または複数候補に割れるときは推測で実行せず、番号付き候補を提示する。
+対象プロジェクトやタグを省略してタスクの起票・実行を頼まれたときは、取得した現在名を `task_list` の `project`（末尾 repo 名や部分一致）および `tag` と照合し、候補を一意に絞る。未命名または複数候補に割れるときは推測で決めず、番号付き候補を提示する。

@@ -155,7 +155,7 @@ UIの表示と操作は既存のdeliverレビューで確認する。
 - `refactor` — 外から見える挙動を保ち、実装の重複や不要な機構を減らす
 - `slim` — 不要な機能・設定・責務・運用工程を取り除く。refactor中に気付いた候補も受け取る
 - `task-work` — task-server の ready タスクを対象プロジェクトまたは全体で一括処理する。親エージェントは統括・一次情報による検品に専念し、実装は 1 件ずつ新規サブエージェント（未対応 runtime では `herdr-worker`）へ渡す（deliver → merge → 必要なら patch リリース）。不備があれば解消タスクを起票して新しいサブエージェントへ渡す
-- `herdr-pane` — 現在実行中の Herdr の pane / タブ / agent 名を確認・変更する。`task-work` で対象を省略した際の自動推定にも使う
+- `herdr-pane` — 現在実行中の Herdr の pane / タブ / agent 名を確認・変更する。`task-work` / `task-creator` で対象を省略した際の自動推定にも使う
 - `herdr-worker` — agent-hubのherdrでworkerのagentを起動して作業を渡し、
   終わるまで見届ける。task-workの配車もこの経路を使う
 - `project-architecture` — CI・検証の門・release経路・repo構成へ触れる前に、自宅開発の前提を確かめる。

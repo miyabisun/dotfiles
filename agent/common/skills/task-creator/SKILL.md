@@ -11,7 +11,7 @@ description: >-
 
 ## 登録前に確認すること
 
-1. 対象 repo の現在のコード・設定（推測で書かない）
+1. 対象 repo とラベルの特定（会話文脈で明示されていなければ [herdr-pane](../herdr-pane/SKILL.md) の現在 pane / タブ名から `project`・`tags` 候補を補完し、対象 repo の現在のコード・設定を確認する。推測で書かない）
 2. `task_search`（必要なら `task_list`）で重複・関連タスクの有無
 3. 必要な場合だけ関連スキルを読む（UI 変更なら `design-context`、CI/配備変更なら `project-architecture`、既存設計判断に触れるなら `knowledge-read`）
 
@@ -28,6 +28,6 @@ description: >-
 
 - ツールは `task_create` / `task_update` / `task_append` / `task_move` を使う。
 - 作成だけなら `status: "draft"`、実行の合意があれば最初から `status: "ready"` で 1 回で登録する。
-- 関連リポジトリは `project`（例: `sunny-side/home-server`）、前提タスクは `depends_on`（配列）、実行先や補足（`homeserver`, `game`, `release:minor` 等）は `tags` に付ける。
+- 関連リポジトリは `project`（例: `sunny-side/home-server`）、前提タスクは `depends_on`（配列）、実行先や補足（`homeserver`, `game`, `release:minor` 等）は `tags` に付ける。明示されていない場合は会話文脈と [herdr-pane](../herdr-pane/SKILL.md) の現在名から決め、同じ pane の `task-work` で拾える `project` / `tags` に揃える。
 - 人が手を動かす作業はタスクにしない。次の作業へ進むために必須の人手作業や本人の明示依頼だけを [todo](../todo/SKILL.md) へ軽く 1 行で登録し、任意設定や細かい目視確認は会話で伝えるだけに留める。
 - 登録後は ID・タイトル・status だけを短く返す。登録前に別モデルレビューや追加の承認工程は挟まない。
