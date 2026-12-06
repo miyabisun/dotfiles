@@ -18,7 +18,10 @@ user による実行依頼は commit・push・merge と、リリース対象 rep
 
 コンテキスト肥大による品質低下を防ぐため、親は実装や深い調査を自分で行わず、配車と一次情報による検品に徹する。同一 repo での競合を避けるため、実装サブエージェントの同時実行は 1 件を基本とする。
 
-1. `task_list(ready_only=true)` で依存解消済みの `ready` タスクを確認する。プロジェクト名・リポジトリ名の指定があれば対象を絞る（再開時は `wip` や残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）や人が手を動かす作業は対象外として残件にする。
+1. 対象の `project` / `tag` を確定する。
+   - ユーザー発言にプロジェクト名・タグ名があればそれを使う（未命名の Herdr pane なら [herdr-pane](../herdr-pane/SKILL.md) で対象名へリネームしておくと次回から省略できる）。
+   - 対象が省略された場合（「タスク全部やって」「この pane のタスクを全て片付けて」など）は、いきなり全プロジェクトへ広げず、① [herdr-pane](../herdr-pane/SKILL.md) で取得した現在の Herdr pane / タブ名 → ② 直前の会話文脈 → ③ 現在の `cwd` の順に `task_list(ready_only=true)` の `project` / `tag` と照合する。一意に絞れれば対象名を明示して着手し、絞れないときは番号付き候補を返して選んでもらう（「全プロジェクト」「task-server 全体」と明示されたときだけ全体対象にする）。
+   - `task_list(ready_only=true)` で依存解消済みの `ready` タスクを確認する（再開時は `wip` や残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）や人が手を動かす作業は対象外として残件にする。
 2. 優先度順に 1 件選ぶ（密接に関連する小タスクのみ、例外的に 1 人のサブエージェントへまとめて渡してよい）。親は対象 repo のソースを読み込まない。
 3. 毎回**新規のサブエージェント**（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`）を起動し、使い回さずに対象タスク ID と次の依頼を渡す。サブエージェント機能を持たない runtime や別実行先が必要な場合だけ `herdr-worker` を使う。
    - `task-work の 1 件モードで対象タスクを完走し、done または blocked に移す。user に質問せず、判断できない点は blocked に理由を追記する。本文の完了条件に無い過剰な検証は足さない。完了報告には commit SHA・release tag・実行した検証コマンドと結果・変更ファイル一覧・残件を含める。`
