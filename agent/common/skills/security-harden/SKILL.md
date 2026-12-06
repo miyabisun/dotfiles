@@ -35,4 +35,4 @@ description: >-
 ## 3. 出力と修正
 
 - 監査時は「境界」「悪用シナリオ」「対象箇所」「修正方針」を具体箇所付きでまとめる。
-- 実装中は発見した欠陥を同じ依頼内で修正し、悪用ケースを弾くテストを追加して [test-verify](../test-verify/SKILL.md) と [change-review](../change-review/SKILL.md) へ渡す。
+- 実装中は発見した欠陥を同じ依頼内で修正し、悪用ケースを弾くテストを追加して [deliver](../deliver/SKILL.md) の検証・反証検品へ戻す。

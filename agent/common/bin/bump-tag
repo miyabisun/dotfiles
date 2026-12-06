@@ -1,0 +1,539 @@
+#!/usr/bin/env python3
+"""Deterministic SemVer bump, commit, tag, and push for root manifests."""
+import argparse
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tomllib
+
+SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
+MANIFEST_FILES = ("Cargo.toml", "package.json", "pyproject.toml")
+
+
+class BumpError(Exception):
+    pass
+
+
+def git(root: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess[str]:
+    res = subprocess.run(
+        ["git", "-C", str(root), *args],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if check and res.returncode != 0:
+        detail = res.stderr.strip() or res.stdout.strip() or f"git {' '.join(args)} failed"
+        raise BumpError(detail)
+    return res
+
+
+def parse_semver(version: str) -> tuple[int, int, int] | None:
+    m = SEMVER_RE.fullmatch(version.strip())
+    if not m:
+        return None
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def bump_semver(base: str, level: str) -> str:
+    parsed = parse_semver(base)
+    if not parsed:
+        raise BumpError(f"unsupported non-numeric or prerelease baseline version: {base}")
+    major, minor, patch = parsed
+    if level == "major":
+        return f"{major + 1}.0.0"
+    if level == "minor":
+        return f"{major}.{minor + 1}.0"
+    if level == "patch":
+        return f"{major}.{minor}.{patch + 1}"
+    raise BumpError(f"unknown bump level: {level}")
+
+
+def extract_manifest_versions(name: str, text: str) -> list[str]:
+    if name in ("Cargo.toml", "pyproject.toml"):
+        data = tomllib.loads(text)
+        if name == "Cargo.toml":
+            versions: list[str] = []
+            pkg_ver = data.get("package", {}).get("version")
+            if isinstance(pkg_ver, str):
+                versions.append(pkg_ver)
+            ws_ver = data.get("workspace", {}).get("package", {}).get("version")
+            if isinstance(ws_ver, str):
+                versions.append(ws_ver)
+            return versions
+        proj_ver = data.get("project", {}).get("version")
+        return [proj_ver] if isinstance(proj_ver, str) else []
+    if name == "package.json":
+        data = json.loads(text)
+        ver = data.get("version")
+        return [ver] if isinstance(ver, str) else []
+    return []
+
+
+def extract_manifest_version(name: str, text: str) -> str | None:
+    versions = extract_manifest_versions(name, text)
+    if not versions:
+        return None
+    if len(set(versions)) != 1:
+        raise BumpError(f"{name} has mismatched package and workspace.package versions: {versions}")
+    return versions[0]
+
+
+def normalize_toml_section(raw: str) -> str:
+    return ".".join(part.strip() for part in raw.split("."))
+
+
+def rewrite_toml_section_version(text: str, sections: tuple[str, ...], new_version: str) -> str:
+    array_header_re = re.compile(r"^\s*\[\[([^\]]+)\]\]\s*(?:#.*)?$")
+    table_header_re = re.compile(r"^\s*\[([^\[\]]+)\]\s*(?:#.*)?$")
+    ver_re = re.compile(r'^(\s*version\s*=\s*)(["\'])([^"\']*)(\2)(\s*(?:#.*)?)$')
+    current_section = ""
+    replaced_sections: set[str] = set()
+    out_lines = []
+    for line in text.splitlines(keepends=True):
+        ending = "\r\n" if line.endswith("\r\n") else ("\n" if line.endswith("\n") else "")
+        body = line[: len(line) - len(ending)] if ending else line
+        if array_header_re.match(body):
+            current_section = ""
+            out_lines.append(line)
+            continue
+        hm = table_header_re.match(body)
+        if hm:
+            current_section = normalize_toml_section(hm.group(1))
+            out_lines.append(line)
+            continue
+        if current_section in sections and current_section not in replaced_sections:
+            vm = ver_re.match(body)
+            if vm:
+                out_lines.append(f"{vm.group(1)}{vm.group(2)}{new_version}{vm.group(4)}{vm.group(5)}{ending}")
+                replaced_sections.add(current_section)
+                continue
+        out_lines.append(line)
+    if replaced_sections != set(sections):
+        missing = sorted(set(sections) - replaced_sections)
+        raise BumpError(f"could not locate standalone version assignment in section(s): {missing}")
+    return "".join(out_lines)
+
+
+def rewrite_package_json_version(text: str, new_version: str) -> str:
+    depth = 0
+    in_str = False
+    esc = False
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if in_str:
+            if esc:
+                esc = False
+            elif ch == "\\":
+                esc = True
+            elif ch == '"':
+                in_str = False
+            i += 1
+            continue
+        if ch == '"':
+            if depth == 1:
+                m = re.match(r'"version"(\s*:\s*)"([^"\\]*(?:\\.[^"\\]*)*)"', text[i:])
+                if m:
+                    prefix = text[:i] + f'"version"{m.group(1)}"{new_version}"'
+                    suffix = text[i + m.end() :]
+                    return prefix + suffix
+            in_str = True
+        elif ch in "{[":
+            depth += 1
+        elif ch in "}]":
+            depth -= 1
+        i += 1
+    raise BumpError("could not locate top-level version field in package.json")
+
+
+def rewrite_manifest(name: str, text: str, new_version: str) -> str:
+    if name == "Cargo.toml":
+        orig = tomllib.loads(text)
+        expected = copy.deepcopy(orig)
+        sections: list[str] = []
+        if isinstance(orig.get("package", {}).get("version"), str):
+            sections.append("package")
+            expected["package"]["version"] = new_version
+        if isinstance(orig.get("workspace", {}).get("package", {}).get("version"), str):
+            sections.append("workspace.package")
+            expected["workspace"]["package"]["version"] = new_version
+        updated = rewrite_toml_section_version(text, tuple(sections), new_version)
+        if tomllib.loads(updated) != expected:
+            raise BumpError(f"rewriting {name} altered unintended TOML fields")
+        return updated
+    if name == "pyproject.toml":
+        orig = tomllib.loads(text)
+        expected = copy.deepcopy(orig)
+        expected["project"]["version"] = new_version
+        updated = rewrite_toml_section_version(text, ("project",), new_version)
+        if tomllib.loads(updated) != expected:
+            raise BumpError(f"rewriting {name} altered unintended TOML fields")
+        return updated
+    if name == "package.json":
+        orig = json.loads(text)
+        expected = copy.deepcopy(orig)
+        expected["version"] = new_version
+        updated = rewrite_package_json_version(text, new_version)
+        if json.loads(updated) != expected:
+            raise BumpError(f"rewriting {name} altered unintended JSON fields")
+        return updated
+    raise BumpError(f"unsupported manifest: {name}")
+
+
+def remote_semver_tags(root: Path) -> dict[str, str]:
+    out = git(root, "ls-remote", "--tags", "origin", "refs/tags/v*").stdout
+    tags: dict[str, str] = {}
+    peeled: dict[str, str] = {}
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        sha, ref = line.split(None, 1)
+        if ref.endswith("^{}"):
+            tag = ref[len("refs/tags/") : -3]
+            if tag.startswith("v") and parse_semver(tag[1:]):
+                peeled[tag] = sha
+        else:
+            tag = ref[len("refs/tags/") :]
+            if tag.startswith("v") and parse_semver(tag[1:]):
+                tags[tag] = sha
+    tags.update(peeled)
+    return tags
+
+
+def local_semver_tags(root: Path) -> dict[str, str]:
+    out = git(root, "for-each-ref", "--format=%(objectname) %(refname:short)", "refs/tags/v*").stdout
+    result: dict[str, str] = {}
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        sha, tag = line.split(None, 1)
+        if tag.startswith("v") and parse_semver(tag[1:]):
+            deref = git(root, "rev-parse", f"{tag}^{{commit}}", check=False)
+            result[tag] = deref.stdout.strip() if deref.returncode == 0 else sha
+    return result
+
+
+def resolve_default_branch(root: Path) -> str:
+    res = git(root, "symbolic-ref", "--quiet", "refs/remotes/origin/HEAD", check=False)
+    ref = res.stdout.strip()
+    prefix = "refs/remotes/origin/"
+    if res.returncode != 0 or not ref.startswith(prefix):
+        raise BumpError("cannot resolve origin/HEAD; run `git remote set-head origin -a` or check remote")
+    return ref[len(prefix) :]
+
+
+def head_manifests(root: Path) -> dict[str, str]:
+    found: dict[str, str] = {}
+    for name in MANIFEST_FILES:
+        res = git(root, "show", f"HEAD:{name}", check=False)
+        if res.returncode == 0:
+            ver = extract_manifest_version(name, res.stdout)
+            if ver is not None:
+                found[name] = res.stdout
+    if not found:
+        raise BumpError("no versioned root manifest found (Cargo.toml, package.json, pyproject.toml)")
+    return found
+
+
+def is_tracked_at_head(root: Path, relpath: str) -> bool:
+    return git(root, "cat-file", "-e", f"HEAD:{relpath}", check=False).returncode == 0
+
+
+def parse_porcelain_paths(status_out: str) -> set[str]:
+    paths: set[str] = set()
+    for line in status_out.splitlines():
+        if len(line) < 4:
+            continue
+        entry = line[3:]
+        if " -> " in entry:
+            old, new = entry.split(" -> ", 1)
+            paths.add(old)
+            paths.add(new)
+        else:
+            paths.add(entry)
+    return paths
+
+
+def read_agent_test_receipt(root: Path) -> dict | None:
+    state_dir = Path(os.environ.get("XDG_STATE_HOME", Path.home() / ".local/state")) / "agent-test"
+    receipt_path = state_dir / (hashlib.sha256(os.fsencode(root)).hexdigest() + ".json")
+    if not receipt_path.is_file():
+        return None
+    try:
+        return json.loads(receipt_path.read_text())
+    except (OSError, ValueError) as err:
+        raise BumpError(f"corrupt agent-test receipt {receipt_path}: {err}") from err
+
+
+def validate_agent_test_preflight(root: Path) -> bool:
+    saved = read_agent_test_receipt(root)
+    if saved is None or shutil.which("agent-test") is None:
+        return False
+    status = saved.get("status")
+    if status not in ("passed", "finished"):
+        raise BumpError(
+            f"existing agent-test receipt has status '{status}'; pass `agent-test run -- <verify>` before releasing"
+        )
+    return True
+
+
+def refresh_agent_test_receipt(root: Path) -> None:
+    res = subprocess.run(["agent-test", "run", "--", "true"], cwd=root)
+    if res.returncode != 0:
+        raise BumpError(f"failed to refresh agent-test receipt (exit {res.returncode})")
+
+
+def run_verification(root: Path, check_cmd: str | None, has_cargo: bool) -> None:
+    if check_cmd is not None:
+        res = subprocess.run(["bash", "-lc", check_cmd], cwd=root)
+        if res.returncode != 0:
+            raise BumpError(f"verification command failed (exit {res.returncode}): {check_cmd}")
+        return
+    if has_cargo:
+        res = subprocess.run(["cargo", "check"], cwd=root)
+        if res.returncode != 0:
+            raise BumpError(f"cargo check failed (exit {res.returncode})")
+
+
+def validate_dirty_cargo_lock(root: Path, old_ver: str | None, target_ver: str) -> None:
+    if not (root / "Cargo.lock").is_file():
+        raise BumpError("Cargo.lock was deleted in working tree")
+    diff = git(root, "diff", "--unified=0", "HEAD", "--", "Cargo.lock").stdout
+    ver_line_re = re.compile(r'^[+-]version = "([^"]+)"$')
+    for line in diff.splitlines():
+        if line.startswith(("diff ", "index ", "--- ", "+++ ", "@@ ")):
+            continue
+        if line.startswith(("+", "-")):
+            m = ver_line_re.match(line)
+            if not m:
+                raise BumpError("Cargo.lock has non-version edits; clean unrelated lockfile changes first")
+            val = m.group(1)
+            if line.startswith("-") and old_ver is not None and val != old_ver:
+                raise BumpError(f"Cargo.lock removes version {val} (expected {old_ver})")
+            if line.startswith("+") and val != target_ver:
+                raise BumpError(f"Cargo.lock sets version {val} (expected {target_ver})")
+
+
+def status_report(root: Path) -> dict:
+    git(root, "fetch", "origin", "--tags")
+    default_branch = resolve_default_branch(root)
+    cur_res = git(root, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
+    cur_branch = cur_res.stdout.strip() if cur_res.returncode == 0 else None
+    remote_tags = remote_semver_tags(root)
+    baseline = None
+    if remote_tags:
+        baseline = max((t[1:] for t in remote_tags), key=lambda v: parse_semver(v) or (0, 0, 0))
+    # Compare against HEAD when on default branch and ahead of origin/<default>, else origin/<default>.
+    tip = f"origin/{default_branch}"
+    if cur_branch == default_branch:
+        behind = int(git(root, "rev-list", "--count", f"HEAD..origin/{default_branch}").stdout.strip())
+        if behind == 0:
+            tip = "HEAD"
+    rev_range = f"v{baseline}..{tip}" if baseline else tip
+    commits = [
+        line for line in git(root, "log", "--oneline", rev_range).stdout.splitlines() if line.strip()
+    ]
+    return {
+        "branch": default_branch,
+        "current_branch": cur_branch,
+        "baseline": baseline,
+        "unreleased_commits": commits,
+    }
+
+
+def execute_bump(root: Path, level: str, check_cmd: str | None) -> dict:
+    git(root, "fetch", "origin", "--tags")
+    default_branch = resolve_default_branch(root)
+    cur_branch_res = git(root, "symbolic-ref", "--quiet", "--short", "HEAD", check=False)
+    cur_branch = cur_branch_res.stdout.strip()
+    if cur_branch_res.returncode != 0 or cur_branch != default_branch:
+        raise BumpError(f"must be on default branch '{default_branch}' (currently '{cur_branch or 'detached'}')")
+
+    has_gate = validate_agent_test_preflight(root)
+    manifests_at_head = head_manifests(root)
+    has_cargo = "Cargo.toml" in manifests_at_head
+    has_tracked_lock = has_cargo and is_tracked_at_head(root, "Cargo.lock")
+    allowed_dirty = set(manifests_at_head.keys()) | ({"Cargo.lock"} if has_tracked_lock else set())
+
+    remote_tags = remote_semver_tags(root)
+    local_tags = local_semver_tags(root)
+    local_only_tags = {t: sha for t, sha in local_tags.items() if t not in remote_tags}
+
+    porcelain = git(root, "status", "--porcelain").stdout
+    dirty_paths = parse_porcelain_paths(porcelain)
+    disallowed = dirty_paths - allowed_dirty
+    if disallowed:
+        raise BumpError(f"unrelated dirty files in working tree: {', '.join(sorted(disallowed))}")
+
+    behind = int(git(root, "rev-list", "--count", f"HEAD..origin/{default_branch}").stdout.strip())
+    if behind > 0:
+        if dirty_paths:
+            raise BumpError(f"local branch is behind origin/{default_branch} with dirty manifests; clean first")
+        git(root, "merge", "--ff-only", f"origin/{default_branch}")
+        manifests_at_head = head_manifests(root)
+        has_cargo = "Cargo.toml" in manifests_at_head
+        has_tracked_lock = has_cargo and is_tracked_at_head(root, "Cargo.lock")
+        allowed_dirty = set(manifests_at_head.keys()) | ({"Cargo.lock"} if has_tracked_lock else set())
+
+    anc = git(root, "merge-base", "--is-ancestor", f"origin/{default_branch}", "HEAD", check=False)
+    if anc.returncode != 0:
+        raise BumpError(f"HEAD has diverged from origin/{default_branch}; rebase/fast-forward first")
+
+    head_versions = {
+        name: extract_manifest_version(name, content) for name, content in manifests_at_head.items()
+    }
+
+    if not remote_tags:
+        non_init = {k: v for k, v in head_versions.items() if v != "0.1.0"}
+        if non_init:
+            raise BumpError(f"initial release requires manifest version 0.1.0, found: {non_init}")
+        if dirty_paths:
+            raise BumpError("working tree must be clean for initial v0.1.0 release")
+        if level in ("major", "minor", "patch"):
+            print(f"bump-tag: initial release; ignoring '{level}' and tagging v0.1.0", file=sys.stderr)
+        baseline = None
+        target = "0.1.0"
+        initial_release = True
+    else:
+        if level == "first":
+            raise BumpError("repository already has release tags on origin; use patch, minor, or major")
+        baseline = max((t[1:] for t in remote_tags), key=lambda v: parse_semver(v) or (0, 0, 0))
+        target = bump_semver(baseline, level)
+        if f"v{target}" in remote_tags:
+            raise BumpError(f"tag v{target} already exists on origin")
+        initial_release = False
+
+    target_tag = f"v{target}"
+
+    for name in sorted(dirty_paths & set(MANIFEST_FILES)):
+        path = root / name
+        if not path.is_file():
+            raise BumpError(f"manifest {name} was deleted from working tree")
+        expected_content = rewrite_manifest(name, manifests_at_head[name], target)
+        actual_content = path.read_text()
+        if actual_content != expected_content:
+            raise BumpError(
+                f"{name} has changes other than bumping version to {target}; aborting to avoid riding unrelated edits"
+            )
+
+    if "Cargo.lock" in dirty_paths:
+        if "Cargo.toml" not in dirty_paths:
+            raise BumpError("Cargo.lock is dirty without a matching Cargo.toml version bump; clean Cargo.lock first")
+        validate_dirty_cargo_lock(root, head_versions.get("Cargo.toml"), target)
+
+    head_sha = git(root, "rev-parse", "HEAD").stdout.strip()
+    head_touched = {
+        p for p in git(root, "show", "--name-only", "--format=", "HEAD").stdout.splitlines() if p.strip()
+    }
+
+    if not initial_release:
+        commits_since = int(git(root, "rev-list", "--count", f"v{baseline}..HEAD").stdout.strip())
+        if commits_since == 0:
+            raise BumpError(f"no commits since v{baseline}; refusing empty release")
+
+    reused_commit = False
+    if not initial_release and all(v == target for v in head_versions.values()):
+        if not head_touched or not (head_touched <= allowed_dirty) or dirty_paths:
+            raise BumpError(
+                f"HEAD manifests already have {target} but commit/tree is inconsistent; inspect `git show HEAD` or `git reset --soft HEAD~1`"
+            )
+        reused_commit = True
+
+    if local_only_tags:
+        if set(local_only_tags.keys()) != {target_tag}:
+            raise BumpError(
+                f"unexpected local-only tag(s) {sorted(local_only_tags)}; recover with `git tag -d <tag>`"
+            )
+        expected_tagged_sha = head_sha if (initial_release or reused_commit) else None
+        if expected_tagged_sha is None or local_only_tags[target_tag] != expected_tagged_sha:
+            raise BumpError(
+                f"local tag {target_tag} points to {local_only_tags[target_tag]} instead of target commit; delete with `git tag -d {target_tag}`"
+            )
+        reused_tag = True
+    else:
+        reused_tag = False
+
+    if not initial_release and not reused_commit:
+        updated_paths: list[str] = []
+        for name, old_text in manifests_at_head.items():
+            new_text = rewrite_manifest(name, old_text, target)
+            (root / name).write_text(new_text)
+            updated_paths.append(name)
+
+        run_verification(root, check_cmd, has_cargo=has_cargo)
+
+        post_dirty = parse_porcelain_paths(git(root, "status", "--porcelain").stdout)
+        unexpected = post_dirty - allowed_dirty
+        if unexpected:
+            raise BumpError(
+                f"verification produced unexpected dirty files: {', '.join(sorted(unexpected))}"
+            )
+        if has_tracked_lock and "Cargo.lock" in post_dirty:
+            if not (root / "Cargo.lock").is_file():
+                raise BumpError("Cargo.lock was removed during verification")
+            updated_paths.append("Cargo.lock")
+
+        if has_gate:
+            refresh_agent_test_receipt(root)
+
+        git(root, "add", "--", *updated_paths)
+        git(root, "commit", "-m", f"release: {target_tag}")
+        head_sha = git(root, "rev-parse", "HEAD").stdout.strip()
+    elif initial_release:
+        run_verification(root, check_cmd, has_cargo=False)
+        if has_gate:
+            refresh_agent_test_receipt(root)
+
+    if not reused_tag:
+        git(root, "tag", target_tag, head_sha)
+
+    git(root, "push", "origin", f"{default_branch}:{default_branch}")
+    git(root, "push", "origin", f"refs/tags/{target_tag}")
+
+    return {
+        "branch": default_branch,
+        "baseline": baseline,
+        "version": target,
+        "tag": target_tag,
+        "commit": head_sha,
+    }
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("-C", dest="cwd", type=Path, default=Path.cwd(), help="Repository path")
+    parser.add_argument(
+        "--check",
+        dest="check_cmd",
+        default=None,
+        help="Verification command to run after updating manifests (default: `cargo check` for Cargo repos)",
+    )
+    parser.add_argument(
+        "action",
+        choices=["status", "patch", "minor", "major", "first"],
+        help="`status` to inspect baseline/commits, or semver bump level to release",
+    )
+    args = parser.parse_args()
+    root_res = git(args.cwd, "rev-parse", "--show-toplevel")
+    root = Path(root_res.stdout.strip())
+    if args.action == "status":
+        print(json.dumps(status_report(root), ensure_ascii=False))
+        return 0
+    report = execute_bump(root, args.action, args.check_cmd)
+    print(json.dumps(report, ensure_ascii=False))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except BumpError as err:
+        print(f"bump-tag: {err}", file=sys.stderr)
+        sys.exit(1)

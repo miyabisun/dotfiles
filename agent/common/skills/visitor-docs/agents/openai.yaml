@@ -1,4 +1,0 @@
-interface:
-  display_name: "Visitor Docs"
-  short_description: "READMEを訪問者向けに整え、文章lintと実確認で確かめる"
-  default_prompt: "Use $visitor-docs to edit this README for its intended readers."

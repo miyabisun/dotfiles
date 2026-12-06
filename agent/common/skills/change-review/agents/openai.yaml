@@ -1,4 +1,0 @@
-interface:
-  display_name: "Change Review"
-  short_description: "実装差分を元の要求・検証結果と照合して欠陥を直す"
-  default_prompt: "Use $change-review for the relevant part of this task."

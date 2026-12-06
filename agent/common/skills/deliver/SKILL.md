@@ -1,41 +1,56 @@
 ---
 name: deliver
 description: >-
-  開発依頼を、対象に必要な設計・実装・検証スキルへつなぎ、修正・レビュー・commit・pushまで完走する。
+  開発・不具合修正・リファクタリング・機能削減の依頼に対し、既存コード調査・一次資料確認・設計・TDD・実物検証・反証検品・commit/pushまで一貫して完走する。
 ---
 
 # 開発を成果まで届ける
 
-主担当は元の要求と達成条件、現在の工程、残件を持つ。共通ルール（Global Rules）の自律性・他者の作業保護に従い、
-依頼された後続まで進める。このskillはcommit・pushまでを授権する。同期と配達は [git](../git/SKILL.md)。
+機能追加・修正・リファクタリング（外から見える挙動の維持）・仕様削減（不要機能と付随する依存・設定・テスト・文書の一括撤去）のすべてをこの手順で完走する。通常の単発依頼では commit・push（リリース対象製品を既定ブランチへ push した場合は [bump-tag](../bump-tag/SKILL.md) `patch` まで）を含み、`task-work` の実装サブエージェントでは指定ブランチへの commit と証跡報告までを担う。
 
-1. [knowledge-read](../knowledge-read/SKILL.md)で `MEMORY.md` と関連メモを読み、実装と照合する。
-   [実装方針の適用境界](implementation-scope.md)を読み、今回の工程に適用する。
-   [task-creator](../task-creator/SKILL.md)の元の要求と事前判断を引き継ぎ、未実施分だけ行う。
-   直接開発の台帳登録は必須にせず、同じ範囲の判断を繰り返さない。
-2. 下の条件に該当するskillを実際に読み、成果を次へ渡す。既読で充足しているものは再利用する。
-   新規UIでは適用するデザイン方針・操作・配置・テーマを揃える。backend-onlyではUI skillを呼ばない。
-3. [test-verify](../test-verify/SKILL.md)のTDDと実検証を行い、未達は実装へ戻して修正する。
-4. UIは環境別実測と [ui-review](../ui-review/SKILL.md)の照合を終え、
-   [change-review](../change-review/SKILL.md)で元の要求・実差分・検証証拠をレビューする。
-   指摘を直し、影響範囲を確認する。
-5. gitで自分の差分をcommit・pushし、成果、検証・レビュー、送信先、残件を返す。
-   依頼済みのmerge/release/配備は対応skillへ続ける。変更不要なら空commitを作らない。
+## 1. 裏付けと既存コード調査（Grounding）
 
-| 今回作る・変えるもの | 読むskill | 次へ渡すもの |
-| --- | --- | --- |
-| Web/nativeの表示・操作・配置・配色 | [design-context](../design-context/SKILL.md) | 適用する方針、Design Contract、流れ・配置・テーマの決定 |
-| ブラウザUIの実装 | [frontend-design](../frontend-design/SKILL.md) | 差分、整理・引き算の観測、実画像・操作 |
-| Android UI・通知・起動経路の実装 | [android-ui](../android-ui/SKILL.md) | 差分 → [android-ui-check](../android-ui-check/SKILL.md)の実画像・操作 |
-| Desktop native UI（GPUI等）の実装 | [desktop-ui](../desktop-ui/SKILL.md) | 差分、試験窓結果、実レンダラー描画画像 |
-| CI・検証の門・ブランチ・release/配備・repo構成 | [project-architecture](../project-architecture/SKILL.md) | 前提と食い違う指示・既存設定 |
+1. `$KNOWLEDGE_REPO/MEMORY.md` と、存在すれば `projects/<repo>.md` を確認する。
+2. **書く前に対象 repo の実コードを読む**: データ構造、状態遷移、既存の共通部品・ヘルパー、エラー処理、ビルド/検証コマンドを確認する。
+3. **対になる操作と兄弟経路を洗い出す**: 追加と削除、解錠と施錠、保存と読込、一覧と詳細、LAN と外部公開など、同じ変更が影響する経路を最初に特定し「範囲外」として取りこぼさない。
+4. 今回の変更が下の領域に触れる場合は、実装前に該当スキル・規則を読む（無関係なスキルは開かない）。
 
-配色だけなら操作・配置の設計をやり直さず、配置だけならテーマを再設計しない。
-ただし機能追加で画面全体の整理整頓（固定帯・境界・ボタン密度・IA）が崩れる場合は、継ぎ足さずに `design-context` で構成を組み直す。
-既存の契約の不足が今回の成果に影響するときは対応skillで補う。原本や製品仕様を読んだ宣言だけで適用済みにしない。
-未解決のproduct判断は必要時だけ [discuss](../discuss/SKILL.md)を使い、担当が決める。
+| 触れる領域 | 読むもの |
+|---|---|
+| フレームワーク・ライブラリ・CLI・外部 API のバージョン依存仕様 | [source-verify](../source-verify/SKILL.md) |
+| 外部入力・認証/認可・ファイルパス・Webhook・LLM 出力の信頼境界 | [security-harden](../security-harden/SKILL.md) |
+| 原因不明のテスト失敗・ビルド破損・実行時不具合・デグレ | [debugging](../debugging/SKILL.md) |
+| 画面描画・API 応答・SQLite・常駐メモリの性能改善 | [perf-optimize](../perf-optimize/SKILL.md) |
+| UI の新規作成・配置・操作階層・配色（全環境共通） | [design-context](../design-context/SKILL.md) |
+| Web ブラウザ UI の実装と実画面検証 | [frontend-design](../frontend-design/SKILL.md)（対話調査は [chrome-devtools](../chrome-devtools/SKILL.md)） |
+| デスクトップ Native UI（GPUI 等）の実装と二層実測 | [desktop-ui](../desktop-ui/SKILL.md) |
+| Android UI・通知・外部起動の実装と実測 | [android-ui](../android-ui/SKILL.md) |
+| `README.md`・訪問者向け導入文書の作成・更新 | [visitor-docs](../visitor-docs/SKILL.md) |
+| GitHub Actions・検証ゲート・リリース経路・repo 分離構成 | `$KNOWLEDGE_REPO/rules/release-and-ci.md` |
 
-実装方法・可逆な修正・規則の不足は要求と現状から解決し、新しい承認段階にしない。
-実際に不足する情報・権限だけを尋ね、独立した作業を続ける。ツール拒否は実際の理由を区別する。
-範囲外で観測した具体的な問題と、後回しにした目標は、task-creatorで重複/利用先を確認して後続タスクに登録し、IDまたは未登録理由と保存先を残す。
-元の要求の達成に必要な修正はdraftへ逃がさない。再利用する NG/正解行動やコード外の地雷が得られたときだけ `knowledge-deposit` で更新する（毎回の作業日記は書かない）。
+## 2. 構造設計（Design）
+
+- 判断・計算・変換を I/O や UI 描画から分離し、副作用のない関数として設計する。
+- UI 変更では [design-context](../design-context/SKILL.md) の画面構成契約（Design Contract）を先に決める。機能追加で画面が過密になる場合は、既存レイアウトへ継ぎ足さず情報アーキテクチャ（タブ・設定分離・開閉）から組み直す。
+- 有力案に実質的なトレードオフがある未決の製品判断だけ [discuss](../discuss/SKILL.md) で比較する。
+
+## 3. TDD と実装（Red → Green → Refactor）
+
+- 副作用のない新規・変更ロジックは失敗するテストを先に書く。正常系だけでなく、空状態・境界値・異常系・兄弟経路を含める。
+- リファクタリングでは既存テストで現在の挙動を固定し、不足する観測テストを補ってから構造を整理する。仕様削減では廃止機能のためだけのテストも一緒に消す。
+- 不具合やテスト失敗で推測修正を 2 回続けて外したら手を止め、[debugging](../debugging/SKILL.md) に切り替えて最小再現から切り分ける。
+
+## 4. 決定論ゲートと実物検証（Verify）
+
+- 対象 repo の一括検証コマンド（無ければ formatter 検査・linter・テスト・build。Rust なら `cargo fmt --check` と `cargo clippy --all-targets -- -D warnings` を含む）を通す。
+- `agent-test` hook 導入環境では `agent-test run -- <検証コマンド>` で実行する（中断報告のみ `agent-test pause`）。検証後に 1 行でも編集したら再検証する。
+- **実物確認**: 単体テスト通過だけで完了にせず、変更したサーバー起動・CLI 実行・UI 実描画画像と操作（環境別 UI スキルに従う）を実際に動かして確かめる。Markdown のみの変更は `yomiyasu-lint <file>` とリンク・コマンド例の整合を確認する。
+
+## 5. 反証検品と配達（Adversarial Check & Deliver）
+
+1. **差分チェック**: 元の要求・`git diff`・検証出力を照合し、次がゼロであることを確かめる。
+   - 要求の矮小化、対になる操作や兄弟経路の漏れ、根拠のない既定無効ゲート
+   - 合意外の API/CLI/永続データの非互換破壊、注入脆弱性、秘密情報・私設 IP の露出
+   - テストの削除・skip・トートロジー化、`#[allow]` / `@ts-ignore` 等の警告握りつぶし、デバッグ出力や一時ファイルの残骸
+2. **クリーンコンテキスト反証検品**: UI の新規作成/構成変更、複数モジュールに跨る変更、データ移行・認可境界の変更では、自己採点だけで閉じない。**実装時の推論経緯を剥がし、「元の要求・Design Contract・`git diff`・検証結果/実描画画像パス」だけ**を読み取り専用サブエージェント（特に影響が大きい変更は `review` コマンドの別モデル）へ渡して欠陥を探させ、指摘を実コードと照合して修正する（`task-work` のサブエージェント実行時は親の検品がこの役割を担う）。
+3. **配達**: [git](../git/SKILL.md) に従って自分の差分を commit・push する（変更不要なら空 commit は作らない）。通常の単発依頼でリリース対象製品（tag でビルド・公開するバイナリや Docker image）を既定ブランチへ push した場合は、ローカル限定・リリース保留・別水準の指定が無ければそのまま [bump-tag](../bump-tag/SKILL.md) `patch` まで進める（`task-work` ではサブエージェントは release せず親が repo 単位でまとめて実行する）。依頼範囲外で見つけた具体的な不具合・課題は [task-creator](../task-creator/SKILL.md) で後続登録し、再利用する横断の教訓や環境地雷だけ [knowledge-deposit](../knowledge-deposit/SKILL.md) で更新する。

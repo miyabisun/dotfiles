@@ -48,5 +48,5 @@ description: >-
 ## 6. Guard & Verify（再発防止と検証）
 
 1. 修正前に失敗し、修正後に通る回帰テストを追加する。
-2. [test-verify](../test-verify/SKILL.md) に従い、対象テスト・影響範囲の検証・lint/build を通す。
+2. [deliver](../deliver/SKILL.md) の検証ゲートに従い、対象テスト・影響範囲の検証・lint/build を通す。
 3. 報告には「原因箇所」「修正内容」「確認コマンドと結果」を簡潔に示す。

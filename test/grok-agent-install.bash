@@ -49,9 +49,13 @@ fi
 
 assert_link "$fake_home/.grok/hooks" "agent/grok/hooks"
 assert_link "$fake_home/.grok/skills" "agent/common/skills"
-assert_link "$fake_home/.grok/agents" "agent/common/agents"
-assert_link "$fake_home/.grok/designs" "agent/common/designs"
 assert_link "$fake_home/.grok/AGENTS.md" "agent/common/rules/GLOBAL.md"
+for retired in agents designs; do
+  if [ -e "$fake_home/.grok/$retired" ] || [ -L "$fake_home/.grok/$retired" ]; then
+    echo "retired ~/.grok/$retired must not be created" >&2
+    exit 1
+  fi
+done
 
 test -f "$fake_home/.grok/config.toml"
 test ! -L "$fake_home/.grok/config.toml"

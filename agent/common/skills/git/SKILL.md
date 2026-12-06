@@ -1,53 +1,39 @@
 ---
 name: git
 description: >-
-  git のあらゆる操作の前に使う: worktree, branch, commit, merge, push。
-  commit message とブランチフローについて、すべての runtime で共有する
-  共通ルールを持つ。
+  git のあらゆる操作（同期・commit・push・worktree・feature branch の rebase・既定ブランチへの fast-forward merge）を行うときに使う。
 ---
 
 # git
 
-git コマンドで操作する場面の共通ルール。
+commit メッセージ、同期、作業ブランチの rebase・統合（merge）に関する共通ルール。
 
-## 同期と完了
+## 基本とコミット規約
 
-- repositoryを変更する前に、作業ツリー・現在のbranch・upstreamを確認する。
-  remoteをfetchして同期する。fast-forwardできれば前進させ、分岐していれば両方の変更を保って統合する。
-  他者の未コミット変更を巻き込まず、未送信のcommitを捨てない。
-- **通常の完了は、必要な検証・レビューを終えたcommitをpushするまで。**
-  既存・新規いずれのbranchも、push・pullの追加の号令を待たない。
-  ユーザーが明示的にローカル限定・push保留を指定した場合は、その指示を優先する。
-- push時にremoteが進んでいたら、fetch・統合・競合解消・影響範囲の再検証を担当が進め、再度pushする。
-  既存の要件から決められない製品判断だけをユーザーへ返す。通常pushをforceで押し通さない。
-- pushの成功と送信先を確認して報告する。認証・通信・権限などの障害は解消を試み、
-  解消できなければ実際の障害と未送信のcommitを報告する。未pushを完了扱いにしない。
+- **既定ブランチの解決**: `main` や `master` と決め打ちせず、`git symbolic-ref refs/remotes/origin/HEAD` など remote が申告する値から解決する。解決できなければ推測せず報告して止まる。
+- **作業前の同期と保護**: 変更前に作業ツリー・現在ブランチ・upstream を確認し、`git fetch origin` で最新化する。他者の未コミット変更を巻き込まず、未送信の commit を捨てない。
+- **コミット前の検査**: 対象 repo の formatter・linter・テスト・build（[deliver](../deliver/SKILL.md) の検証ゲート）を通していない差分、検証後に編集した差分は commit しない。
+- **コミットメッセージ**: 常に**英語 1 行のみ**（Conventional Commits 形式、例: `feat: ...`, `fix: ...`, `refactor: ...`、目安 50 字・最大 72 字、本文なし）。1 行に収まらない背景や教訓は commit 本文ではなく `knowledge-deposit` の領分とする。
+- **push まで完走**: 通常の完了は commit を remote へ push するまで（ローカル限定・push 保留が明示された場合を除く）。push の追加許可は待たない。既定は今いるブランチへ積み、既定ブランチへ直接 commit してよい。新規ブランチや worktree を切った側が統合と削除まで責任を持つ。
 
-## コミット前の検査
+## feature branch の rebase（遅れ解消）
 
-- commitする前に、対象repoのformatterの検査とlinterをテストと一緒に通す。手順は
-  [test-verify](../test-verify/SKILL.md)。通っていない差分、検査の後に編集した差分をcommitしない。
+feature branch の遅れを見つけたとき、明示依頼されたとき、または下の merge で非 fast-forward だったときに行う。触るのは **feature branch だけ**とし、既定ブランチは動かさない。
 
-## コミットメッセージ
+1. `git fetch origin` で最新化し、既定ブランチ `<default>` を解決する。既に `origin/<default>` の先端に載っていれば何もしない。
+2. feature branch 上で `git rebase origin/<default>` を実行する（merge commit は作らない）。
+3. **コンフリクトが無い場合**: 追加のテストやレビューは回さず完了する。remote に push 済みのブランチなら `git push --force-with-lease` で更新する（並行更新で拒否されたら `--force` せず 1 からやり直す）。
+4. **コンフリクトが出た場合**:
+   - import 順・隣接行追加など**外から見える挙動が変わらない機械的衝突**はその場で解消し、影響する実行可能コードの既存テストを通す（remote に push 済みなら `--force-with-lease` で更新する）。
+   - **2 つの仕様が両立せず製品判断になる衝突**は勝手に片方を採用せず、`git rebase --abort` で元に戻して選択肢と影響をユーザーへ返す。
 
-- 常に英語で書く
-- Conventional Commits 形式を使う (例: `feat:`, `fix:`, `refactor:`)
-- **message は 1 行だけ** (subject のみ・本文なし)。50 字を目安に最大 72 字
-- 1 行に収まらない経緯・設計判断・却下した代替案・教訓は commit message
-  ではなく knowledge の領分 — `knowledge-deposit` で預ける。`git log` は
-  1 画面で流し読みできる状態を保つ
+## 既定ブランチへの統合（merge）
 
-## ブランチフロー
+feature branch を既定ブランチへ統合するときに使う。複数ブランチを渡されたら **1 本ずつ直列に最後まで**回す。
 
-- pushはremoteへの送信を指す。ローカルbranchを更新しただけではpush完了としない。
-- **既定は今いるブランチに積む。** 新規ブランチの作成は任意である（task-workのように手順が指定する時は従う）。
-  既定ブランチへ直接 commit してよい
-- **新規ブランチを切った側が、そのブランチを完走させる。**
-  worktree / branch の作成からcommit・pushまで進める。
-  `merge` skillで既定ブランチへ反映し、成功後にlocal / remoteのbranchを片付ける。**追加の号令を待たない。**
-- pushは通常の配達作業であり、追加の許可は不要
-
-## 専用スキルとの関係
-
-`merge` / `rebase` / `bump-tag` が明示起動された場合は、その
-スキルの documented workflow に従う。本スキルはそれらに共通する土台。
+1. `git fetch origin --prune` を実行し、既定ブランチ `<default>` を解決する。
+2. `git merge-base --is-ancestor origin/<default> <feature>` を確認する。偽（遅れ・分岐あり）なら先に上の rebase 手順で載せ直す。
+3. **fast-forward 統合**: 既に検証済みの feature を前進させるだけなので、テストやレビューは回し直さない。既定ブランチを `--ff-only` で `<feature>` の HEAD まで進め、`git push origin <default>:<default>` で送信する（非 fast-forward で弾かれたら 1 からやり直す）。
+4. **ブランチと worktree の片付け**: push 成功後、速やかに feature branch を削除する。
+   - 専用 worktree を使っていた場合は clean なことを確認し、`agent-test run` を行っていた環境では worktree 内で `agent-test finish` を実行してから `git worktree remove <path>` で外す。
+   - local は `git branch -d <feature>`、remote に push 済みなら `git push origin --delete <feature>` で削除する（他者が使用中や未保存変更がある worktree は強制削除せず残件として報告する）。

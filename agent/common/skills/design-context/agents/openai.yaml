@@ -1,4 +1,0 @@
-interface:
-  display_name: "Design Context"
-  short_description: "UIの方針を照合し、流れ・配置・テーマを決める"
-  default_prompt: "Use $design-context for the relevant part of this task."

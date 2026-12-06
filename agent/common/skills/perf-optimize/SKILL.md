@@ -28,7 +28,7 @@ description: >-
 
 - 計測で裏付いた箇所だけを最小変更で改善する。
 - 効果の薄いマイクロ最適化で可読性や保守性を落とさない。
-- 既存テストを壊さないよう、[test-verify](../test-verify/SKILL.md) の検証を通す。
+- 既存テストを壊さないよう、[deliver](../deliver/SKILL.md) の検証ゲートを通す。
 
 ## 4. VERIFY（同じ条件で before/after を比較する）
 

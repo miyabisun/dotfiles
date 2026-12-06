@@ -17,14 +17,6 @@ multi_agent = true
 max_threads = 6
 max_depth = 2
 
-[agents.designer]
-description = "UI/UX とデザインシステムの達成条件を定義する。"
-config_file = "agents/designer.toml"
-
-[agents.ui_checker]
-description = "UI を実測し、証拠付きで達成条件を検証する。"
-config_file = "agents/ui-checker.toml"
-
 [mcp_servers.obscura]
 command = "obscura"
 args = ["mcp"]

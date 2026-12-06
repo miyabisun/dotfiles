@@ -39,7 +39,7 @@ Keep the checkout in place while using its linked settings.
 | Herdr | `~/.config/herdr/config.toml` links to [config/herdr/config.toml](config/herdr/config.toml) |
 | Zsh plugins | `~/.config/sheldon/plugins.toml` links to [config/zsh/plugins.toml](config/zsh/plugins.toml) |
 | Bash and Zsh | A `DOTFILES_START` / `DOTFILES_END` block loads settings from this checkout |
-| Coding agents | Shared skills, rules, roles, and hooks; see [agent configuration](agent/README.md) |
+| Coding agents | Shared skills, rules, and hooks; see [agent configuration](agent/README.md) |
 | Local commands | Helpers are installed under `~/.local/bin`; see below |
 | Checkout sync | With `~/.config/sync-checkouts.list`, a user timer fast-forwards the listed checkouts; see [Checkout sync](docs/utilities.md#checkout-sync) |
 
@@ -82,7 +82,7 @@ If an update fails, keep existing data and inspect the reported conflict before 
 | Rust toolchain through rustup | [Rust toolchain](docs/utilities.md#rust-toolchain) |
 | Bitwarden-backed secrets, SSH keys, and env files | [Bitwarden commands](docs/utilities.md#bitwarden-commands) |
 
-Local helpers include `review`, `agent-test`, `yomiyasu-lint`, and tmux launchers.
+Local helpers include `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, and tmux launchers.
 Some use separately installed applications; their source and setup are linked above.
 `bin/install-apps` installs optional CLIs.
 Review each script before running it.

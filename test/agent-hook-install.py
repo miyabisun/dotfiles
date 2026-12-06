@@ -55,6 +55,8 @@ with tempfile.TemporaryDirectory() as temp:
             file.write('[mcp_servers.custom]\ncommand = "custom-mcp"\n')
             file.write('[machine_local]\nauth = "keep"\n')
             if runtime == 'codex':
+                file.write('[agents.designer]\nconfig_file = "agents/designer.toml"\n')
+                file.write('[agents.ui_checker]\nconfig_file = "agents/ui-checker.toml"\n')
                 for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
                     key = f'{home}/.codex/hooks.json:{event}:0:0'
                     file.write(f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{event}"\n')
@@ -68,6 +70,8 @@ with tempfile.TemporaryDirectory() as temp:
         assert config['mcp_servers']['custom']['command'] == 'custom-mcp'
         assert path.stat().st_mode & 0o777 == 0o600
         if runtime == 'codex':
+            assert not {'designer', 'ui_checker'} & config.get('agents', {}).keys()
+            assert config['agents']['max_threads'] == 6
             state = config['hooks']['state']
             assert len(state) == 3
             for event in ('pre_tool_use', 'post_tool_use', 'session_start'):

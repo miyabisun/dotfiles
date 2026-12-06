@@ -87,43 +87,51 @@ link "agent/codex/hooks.json" "$HOME/.codex"
 # hooks.json は ~/.codex/hooks/ の安定リンク経由で script を参照する
 link "agent/codex/hooks" "$HOME/.codex"
 link "agent/codex/herdr-agent-state.sh" "$HOME/.codex"
-link "agent/codex/agents" "$HOME/.codex"
 link "agent/common/rules/GLOBAL.md" "$HOME/.codex/AGENTS.md"
+if [ -L "$HOME/.codex/agents" ] && [ "$(readlink "$HOME/.codex/agents")" = "$(pwd)/agent/codex/agents" ]; then
+  unlink "$HOME/.codex/agents" || exit 1
+fi
 agent/common/bin/install-agent-runtime || exit 1
 
 # Grok: config.toml is machine-local (auth/marketplace/runtime stay out of the
 # repo). Seed from the portable template when missing; never overwrite an
-# existing file. Hooks/skills/agents/rules are pure symlinks.
+# existing file. Hooks/skills/rules are pure symlinks.
 mkdir -p "$HOME/.grok"
 local_config "$HOME/.grok/config.toml" "$(pwd)/agent/grok/config.toml"
 link "agent/grok/hooks" "$HOME/.grok"
 link "agent/common/skills" "$HOME/.grok"
-link "agent/common/agents" "$HOME/.grok"
-link "agent/common/designs" "$HOME/.grok"
 link "agent/common/rules/GLOBAL.md" "$HOME/.grok/AGENTS.md"
+for retired in agents designs; do
+  if [ -L "$HOME/.grok/$retired" ] && [ "$(readlink "$HOME/.grok/$retired")" = "$(pwd)/agent/common/$retired" ]; then
+    unlink "$HOME/.grok/$retired" || exit 1
+  fi
+done
 
-# Retire the old peer MCP in existing machine-local configs. Keep unrelated
-# tables (including auth, other MCPs and hook trust) byte-for-byte intact.
-remove_peer_mcp() {
+# Retire the old peer MCP and obsolete UI role tables in existing machine-local
+# configs. Keep unrelated tables (including auth, other MCPs and hook trust)
+# byte-for-byte intact.
+remove_retired_tables() {
   local cfg="$1" cfg_tmp
   [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
   cfg_tmp="$(mktemp "${cfg}.XXXXXX")" || return 1
   cp -p "$cfg" "$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
   awk '
-    /^[[:space:]]*\[/ {
-      skip = ($0 ~ /^[[:space:]]*\[mcp_servers\.["]?(agent_talk|agent-talk)["]?(\.[^]]+)?\][[:space:]]*(#.*)?$/)
+    /^[[:space:]]*\[[^]]+\][[:space:]]*(#.*)?$/ {
+      skip = ($0 ~ /^[[:space:]]*\[(mcp_servers\.["]?(agent_talk|agent-talk)["]?(\.[^]]+)?|agents\.["]?(designer|ui_checker)["]?(\.[^]]+)?)\][[:space:]]*(#.*)?$/)
     }
     !skip { print }
   ' "$cfg" >"$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
   if cmp -s "$cfg" "$cfg_tmp"; then
     rm -f "$cfg_tmp"
   else
+    python3 -c 'import sys, tomllib; tomllib.load(open(sys.argv[1], "rb"))' "$cfg_tmp" \
+      || { rm -f "$cfg_tmp"; echo "failed to parse updated TOML: $cfg" >&2; return 1; }
     mv "$cfg_tmp" "$cfg" || return 1
-    echo "removed retired peer MCP from $cfg"
+    echo "removed retired tables from $cfg"
   fi
 }
-remove_peer_mcp "$HOME/.codex/config.toml" || exit 1
-remove_peer_mcp "$HOME/.grok/config.toml" || exit 1
+remove_retired_tables "$HOME/.codex/config.toml" || exit 1
+remove_retired_tables "$HOME/.grok/config.toml" || exit 1
 
 # Antigravity CLI (agy): ~/.gemini/AGENTS.md is a global rule without
 # frontmatter, so the shared rules link there like Codex/Grok. Skills reach
@@ -145,13 +153,17 @@ local_config "$gemini_mcp" "$(pwd)/agent/antigravity/mcp_config.json"
 
 mkdir -p "$HOME/.agents"
 link "agent/common/skills" "$HOME/.agents"
-link "agent/common/agents" "$HOME/.agents"
-link "agent/common/designs" "$HOME/.agents"
+for retired in agents designs; do
+  if [ -L "$HOME/.agents/$retired" ] && [ "$(readlink "$HOME/.agents/$retired")" = "$(pwd)/agent/common/$retired" ]; then
+    unlink "$HOME/.agents/$retired" || exit 1
+  fi
+done
 
 link "agent/codex/hooks/notify-turn-end.sh" "$HOME/.local/bin"
 # 別モデルによる実装レビューの共通起動形
 link "agent/common/bin/review" "$HOME/.local/bin"
 link "agent/common/bin/agent-test" "$HOME/.local/bin"
+link "agent/common/bin/bump-tag" "$HOME/.local/bin"
 # timeout(1) が macOS に無いことの吸収。review が打ち切りをここへ委譲する
 link "agent/common/bin/with-timeout" "$HOME/.local/bin"
 # 日本語の lint (本体は home-server の agent-tools updater が ~/.agents/skills/yomiyasu へ置く)
