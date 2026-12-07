@@ -1,7 +1,7 @@
 ---
 name: design-context
 description: >-
-  UIの新規作成・表示・操作・配置・配色の変更と完了判定で使う。knowledgeのデザイン方針・共通原本・製品DESIGN.mdを照合し、画面構成契約・整頓の5原則・アクセシビリティの決定と、実描画画像の視覚Red Flags反証照合までを一貫して担う。Web・Android・Desktop（GPUI等）共通。backendだけの変更には使わない。
+  UIの新規作成・表示・操作・配置・配色の変更と完了判定で使う。共通原本・製品DESIGN.mdを照合し、画面構成契約・整頓の5原則・アクセシビリティの決定と、実描画画像の視覚Red Flags反証照合までを一貫して担う。Web・Android・Desktop（GPUI等）共通。backendだけの変更には使わない。
 ---
 
 # UIの設計契約・整理整頓・反証検品
@@ -10,7 +10,7 @@ UI では利用者が読む量、入力・選択・確認の回数、目的達�
 
 ## 1. 参照する基準
 
-1. `$KNOWLEDGE_REPO/rules/design-system.md` と、あれば `projects/<repo>.md`（GPUI なら `rules/gpui-desktop.md`）を読む。
+1. あれば `$KNOWLEDGE_REPO/projects/<repo>.md`、GPUI なら `rules/gpui-desktop.md`、PC キーボード中心の一覧 UI なら `rules/keyboard-ui.md` を読む。
 2. 製品 root の `DESIGN.md`（無い既存製品のみ `docs/DESIGN.md`）を読む。新規 UI や規則不足がある場合だけ共通原本 `miyabi-sunny-side/rust-svelte-template` の `DESIGN.md` を参照する。現在のユーザー要求は既存 `DESIGN.md` より優先する。
 3. **製品 `DESIGN.md` へ書く境界**: 書くのは意匠の規則（雰囲気・密度・色・寸法・操作階層・境界戦略・部品・アンチパターン）だけとする。画面ごとのボタン文言・並び・API・取得間隔は書かず、非公開パスも残さない。
 
@@ -21,7 +21,7 @@ UI では利用者が読む量、入力・選択・確認の回数、目的達�
 1. **役割と密度**: 利用者が何をする画面か（ゆったり / 標準 / 高密度）。
 2. **レイアウト型**: 1 列一覧・1 行ヘッダー＋タブ・サイドバー・カード群＋ツールバー・設定フォームから関心事の数に合う型を選ぶ。
 3. **操作の 4 階層**: 主操作 Primary（`accent` 塗り、**画面に 1 つだけ**）・副操作 Secondary（通常枠）・補助操作 Quiet（枠なし/アイコン/メニュー）・危険操作 Destructive。
-4. **必須状態**: 初期/未導入・読込・空・正常・進行中・失敗・最小幅・明暗（暗色 Sumi / 明色 Kinari）と失敗時の復旧導線。
+4. **必須状態**: 初期/未導入・読込・空・正常・進行中・失敗・最小幅・明暗（暗色 Sumi / 通常明色 Kinari / e-paper 用途のみ Washi。既存製品のテーマを文書整理だけで変えない）と失敗時の復旧導線。
 5. **空間予算**: 固定帯の高さ上限（原則 1 行 40〜48px）と、この画面で置かない要素。
 
 ## 3. 整頓の 5 原則と WCAG 2.2 AA（全環境共通）

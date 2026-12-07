@@ -657,8 +657,8 @@ test ! -e "$test_root/unknown-pen-curl.log" \
   || test "$(grep -Fc 'pen-cli' "$test_root/unknown-pen-curl.log" || true)" -eq 0
 test -z "$(find "$unknown_pen_tmp" -mindepth 1 -print -quit)"
 
-# agent のツール (yomiyasu) — 版は home-server の agent-tools updater が持つ。
-# install-apps は版を持たず、updater が入っていれば 1 回実行し、無ければ飛ばす。
+# Agent tools (yomiyasu): home-server's agent-tools updater owns versions;
+# install-apps runs the updater once if present and skips otherwise.
 agent_tools_home="$test_root/agent-tools-home"
 mkdir -p "$agent_tools_home/.local/bin"
 run_agent_tools() {

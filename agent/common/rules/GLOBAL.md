@@ -36,7 +36,7 @@
 
 全エージェントが同じ規範と地雷を共有するため、`$KNOWLEDGE_REPO` を唯一の長期記憶にする。
 
-- 作業開始時と対象 repo 切替時に `$KNOWLEDGE_REPO/MEMORY.md` を読む。関係する `rules/`・`projects/<repo>.md`・`profile/` だけを直前に開く（既読情報は再利用する）。
+- 作業開始時と対象 repo 切替時に `$KNOWLEDGE_REPO/MEMORY.md` を読む。関係する `rules/`・`projects/<repo>.md` だけを直前に開く（既読情報は再利用する）。
 - メモと現行コード・設定・今回のユーザー指示が食い違えば、今の事実と指示を優先する。
 - 再利用する「NG / 正解行動」やコード外の地雷・物理実測だけ `knowledge-deposit` で上書き維持する。作業日記・完了報告・逐語引用は書かない。
 

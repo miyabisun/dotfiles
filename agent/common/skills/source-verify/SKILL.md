@@ -25,7 +25,7 @@ description: >-
 
 優先順位（上から信頼度が高い）:
 1. **リポジトリ内・導入済みパッケージの実装/型定義/`--help`**（手元の実物が最も正確）
-2. **公式ドキュメント・公式リファレンス**（例: `docs.rs`, `svelte.dev/docs`, `code.claude.com/docs`, 公式 JSON Schema）
+2. **公式ドキュメント・公式リファレンス**（例: `docs.rs`, `svelte.dev/docs`, 公式 JSON Schema）
 3. **公式リリースノート・CHANGELOG**（破壊的変更や導入バージョン確認）
 4. **Web 標準仕様**（MDN・WHATWG）
 
