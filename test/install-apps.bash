@@ -34,8 +34,11 @@ sha256_file() {
 make_stub delta
 make_stub obscura
 make_stub chrome-devtools
-# agy has its own contract in install-apps-agy.bash; here it is already installed.
+# agy, age, and sops have their own contracts in install-apps-*.bash; here they are already installed.
 make_stub agy
+make_stub age
+make_stub age-keygen
+make_stub sops
 
 cat >"$fake_bin/uname" <<'STUB'
 #!/usr/bin/env bash

@@ -25,22 +25,6 @@ _prepend_path() {
 [ -d "$HOME/go/bin" ]             && _prepend_path "$HOME/go/bin"
 [ -d "$HOME/.bun/bin" ]           && _prepend_path "$HOME/.bun/bin"
 
-# Add bin/bw relative to this file's location (BASH_SOURCE in bash, %x wrapped
-# in eval in zsh so bash does not parse zsh-specific parameter expansion).
-if [ -n "${BASH_SOURCE:-}" ]; then
-  _dotfiles_self="${BASH_SOURCE}"
-elif [ -n "${ZSH_VERSION:-}" ]; then
-  eval '_dotfiles_self="${(%):-%x}"'
-else
-  _dotfiles_self=""
-fi
-if [ -n "$_dotfiles_self" ]; then
-  _dotfiles_bw="$(cd -- "$(dirname -- "$_dotfiles_self")/../.." && pwd -P)/bin/bw"
-  [ -d "$_dotfiles_bw" ] && _prepend_path "$_dotfiles_bw"
-  unset _dotfiles_bw
-fi
-unset _dotfiles_self
-
 # Homebrew keg-only formulas (resolves /opt/homebrew, /usr/local, /home/linuxbrew/.linuxbrew)
 if command -v brew >/dev/null 2>&1; then
   _keg_bin="$(brew --prefix rustup 2>/dev/null)/bin"

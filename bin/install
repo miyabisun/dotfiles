@@ -184,6 +184,7 @@ for retired in agents designs; do
   fi
 done
 
+link "bin/sec" "$HOME/.local/bin"
 link "agent/codex/hooks/notify-turn-end.sh" "$HOME/.local/bin"
 link "agent/common/bin/review" "$HOME/.local/bin"
 link "agent/common/bin/agent-test" "$HOME/.local/bin"

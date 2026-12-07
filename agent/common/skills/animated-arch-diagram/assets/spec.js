@@ -1,45 +1,46 @@
 // 図の中身。書き換えるのはこのファイルだけ。書式は SKILL.md の「spec の書き方」
-// 見本: dotfiles の bw-secret load が、Bitwarden の secret を環境変数にするまで
+// 見本: dotfiles の sec load が、SOPS + age の暗号化リポジトリから環境変数を作るまで
 // window.SPECS に名前で登録する。index.html の data-spec の名前と合わせる
 window.SPECS = window.SPECS || {};
 window.SPECS.diagram = {
-  title: 'bw-secret load の仕組み',
-  subtitle: 'Bitwarden の secret を、シェルの環境変数にするまで',
+  title: 'sec load の仕組み',
+  subtitle: 'SOPS + age の暗号化ファイルから、シェルの環境変数を作るまで',
   grid: [3, 2], // 列数, 行数 (col / row は 0 始まり、小数も可)
 
   // 並び順 = 登場順
   nodes: [
-    { id: 'user', label: 'あなた', sub: 'bw-secret load', color: '#3b8fd9', col: 0, row: 0 },
-    { id: 'cli', label: 'bw-secret', sub: 'bin/bw', color: '#d49a00', col: 1, row: 0 },
-    { id: 'rbw', label: 'rbw', sub: 'agent + cache', color: '#a066d3', col: 2, row: 0 },
-    { id: 'vault', label: 'Bitwarden', sub: 'CLI フォルダ', color: '#a066d3', col: 2, row: 1 },
+    { id: 'user', label: 'あなた / AI', sub: 'sec load', color: '#3b8fd9', col: 0, row: 0 },
+    { id: 'cli', label: 'sec', sub: 'bin/sec', color: '#d49a00', col: 1, row: 0 },
+    { id: 'sops', label: 'sops + age', sub: 'keys.txt', color: '#a066d3', col: 2, row: 0 },
+    { id: 'repo', label: 'secrets repo', sub: 'cli.env (暗号化)', color: '#a066d3', col: 2, row: 1 },
     { id: 'file', label: '.secrets', sub: '~/.config', color: '#d49a00', col: 1, row: 1 },
     { id: 'shell', label: 'シェル', sub: 'bash / zsh', color: '#3b8fd9', col: 0, row: 1 },
   ],
 
   edges: [
     { from: 'user', to: 'cli' },
-    { from: 'cli', to: 'rbw' },
-    { from: 'rbw', to: 'vault', dashed: true }, // load のときだけ通る
+    { from: 'cli', to: 'repo', dashed: true },
+    { from: 'repo', to: 'sops' },
+    { from: 'sops', to: 'cli' },
     { from: 'cli', to: 'file' },
     { from: 'file', to: 'shell' },
   ],
 
   // 1 ステップ = 1 つの出来事。flow の区間を札 (token) が順に運ぶ
   steps: [
-    { kicker: 'LOAD', caption: 'bw-secret load を実行する', flow: [['user', 'cli']], token: 'load' },
+    { kicker: 'LOAD', caption: 'sec load を実行する', flow: [['user', 'cli']], token: 'load' },
     {
-      kicker: 'SYNC',
-      caption: 'まず rbw sync で、手元のキャッシュを最新にする',
-      flow: [['cli', 'rbw'], ['rbw', 'vault'], ['vault', 'rbw']],
+      kicker: 'PULL',
+      caption: 'git pull で暗号化リポジトリを最新にする',
+      flow: [['cli', 'repo']],
       token: '同期',
-      note: { node: 'rbw', lines: ['他のマシンで消した項目も', 'ここで手元から消える'] },
+      note: { node: 'repo', lines: ['ロック解除待ちは不要', '変更履歴は Git に残る'] },
     },
     {
-      kicker: 'LIST',
-      caption: 'CLI フォルダの項目を、名前と値で受け取る',
-      flow: [['rbw', 'cli']],
-      token: '項目',
+      kicker: 'DECRYPT',
+      caption: 'マシンの age 鍵で cli.env の値を復号する',
+      flow: [['repo', 'sops'], ['sops', 'cli']],
+      token: '復号',
       note: { node: 'cli', lines: ['API_TOKEN', 'SERVICE_KEY'] },
     },
     {

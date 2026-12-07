@@ -304,24 +304,185 @@ install_delta() {
 }
 
 # ---------------------------------------------------------------------------
-# rbw — Rust Bitwarden CLI (backend for bin/bw/*)
+# age & sops — encryption tools for bin/sec
 # ---------------------------------------------------------------------------
-install_rbw() {
-  if command -v rbw >/dev/null 2>&1; then
-    echo "==> rbw already installed ($(rbw --version))"
+install_age() (
+  if command -v age >/dev/null 2>&1 && command -v age-keygen >/dev/null 2>&1; then
+    echo "==> age already installed ($(age --version 2>/dev/null | head -1))"
     return
   fi
 
-  echo "==> Installing rbw..."
-  if command -v pacman >/dev/null 2>&1; then
-    sudo pacman -S --noconfirm rbw
-  elif command -v brew >/dev/null 2>&1; then
-    brew install rbw
-  else
-    cargo install rbw
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform="linux-amd64" ;;
+    Linux-aarch64) platform="linux-arm64" ;;
+    Darwin-arm64) platform="darwin-arm64" ;;
+    Darwin-x86_64) platform="darwin-amd64" ;;
+    *)
+      echo "==> age does not support $(uname -s)-$(uname -m)" >&2
+      return 1
+      ;;
+  esac
+
+  tmpdir="$(mktemp -d)"
+  age_tmp=""
+  keygen_tmp=""
+  # Invoked indirectly via trap EXIT.
+  # shellcheck disable=SC2329
+  cleanup() {
+    rm -rf "$tmpdir"
+    [ -z "$age_tmp" ] || rm -f "$age_tmp"
+    [ -z "$keygen_tmp" ] || rm -f "$keygen_tmp"
+  }
+  trap cleanup EXIT
+
+  echo "==> Installing age..."
+  curl --proto '=https' --tlsv1.2 -fsSL \
+    "https://api.github.com/repos/FiloSottile/age/releases/latest" -o "$tmpdir/release.json"
+  meta="$(python3 - "$tmpdir/release.json" "$platform" <<'PY'
+import json, re, sys
+
+data = json.loads(open(sys.argv[1], encoding="utf-8").read())
+tag = data.get("tag_name", "")
+if not re.fullmatch(r"v\d+\.\d+\.\d+", tag):
+    sys.exit(1)
+want = f"age-{tag}-{sys.argv[2]}.tar.gz"
+for asset in data.get("assets", []):
+    if asset.get("name") == want:
+        url = asset.get("browser_download_url", "")
+        digest = asset.get("digest", "")
+        m = re.fullmatch(r"sha256:([0-9a-fA-F]{64})", digest)
+        if url.startswith("https://") and m:
+            print(f"{tag}\t{url}\t{m.group(1).lower()}")
+            sys.exit(0)
+sys.exit(1)
+PY
+)" || {
+    echo "==> Cannot determine latest age release for $platform" >&2
+    return 1
+  }
+  IFS=$'\t' read -r latest_version archive_url expected_hash <<<"$meta"
+
+  curl --proto '=https' --tlsv1.2 -fsSL "$archive_url" -o "$tmpdir/age.tar.gz"
+  actual_hash="$(sha256_digest "$tmpdir/age.tar.gz")"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    echo "==> Checksum mismatch for age ${latest_version}" >&2
+    return 1
   fi
-  echo "==> rbw installed ($(rbw --version))"
-}
+
+  tar -xzf "$tmpdir/age.tar.gz" -C "$tmpdir" age/age age/age-keygen
+  for bin_name in age age-keygen; do
+    if [ ! -f "$tmpdir/age/$bin_name" ] || [ -L "$tmpdir/age/$bin_name" ]; then
+      echo "==> Invalid $bin_name binary in age ${latest_version}" >&2
+      return 1
+    fi
+  done
+  if [ "$("$tmpdir/age/age" --version 2>/dev/null || true)" != "$latest_version" ]; then
+    echo "==> age binary version does not match ${latest_version}" >&2
+    return 1
+  fi
+
+  mkdir -p "$HOME/.local/bin"
+  age_tmp="$(mktemp "$HOME/.local/bin/.age.XXXXXX")"
+  keygen_tmp="$(mktemp "$HOME/.local/bin/.age-keygen.XXXXXX")"
+  install -m755 "$tmpdir/age/age" "$age_tmp"
+  install -m755 "$tmpdir/age/age-keygen" "$keygen_tmp"
+  mv -f "$age_tmp" "$HOME/.local/bin/age"
+  age_tmp=""
+  mv -f "$keygen_tmp" "$HOME/.local/bin/age-keygen"
+  keygen_tmp=""
+  echo "==> age ${latest_version} installed"
+)
+
+install_sops() (
+  target="$HOME/.local/bin/sops"
+  installed_version=""
+
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
+      echo "==> Refusing to replace unrecognized sops target: $target" >&2
+      return 1
+    fi
+    version_output="$("$target" --version --disable-version-check 2>/dev/null | head -1 || true)"
+    if printf '%s\n' "$version_output" | grep -Eq '^sops [0-9]+\.[0-9]+\.[0-9]+'; then
+      installed_version="$(printf '%s\n' "$version_output" | awk '{ print $2 }')"
+    else
+      echo "==> Refusing to replace unrecognized sops target: $target" >&2
+      return 1
+    fi
+  elif command -v sops >/dev/null 2>&1; then
+    echo "==> sops already installed ($(sops --version --disable-version-check 2>/dev/null | head -1))"
+    return 0
+  fi
+
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) platform="linux.amd64" ;;
+    Linux-aarch64) platform="linux.arm64" ;;
+    Darwin-arm64) platform="darwin.arm64" ;;
+    Darwin-x86_64) platform="darwin.amd64" ;;
+    *)
+      echo "==> sops does not support $(uname -s)-$(uname -m)" >&2
+      return 1
+      ;;
+  esac
+
+  effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
+    -o /dev/null -w '%{url_effective}' "https://github.com/getsops/sops/releases/latest")"
+  repo_base="${effective_url%/releases/tag/*}"
+  latest_version="${effective_url#*/releases/tag/}"
+  if [ "$repo_base" = "$effective_url" ] \
+    || ! printf '%s\n' "$latest_version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "==> Cannot determine latest sops version from $effective_url" >&2
+    return 1
+  fi
+
+  if [ -n "$installed_version" ] && [ "$installed_version" = "${latest_version#v}" ]; then
+    echo "==> sops ${latest_version} already installed"
+    return 0
+  fi
+
+  tmpdir="$(mktemp -d)"
+  target_tmp=""
+  # Invoked indirectly via trap EXIT.
+  # shellcheck disable=SC2329
+  cleanup() {
+    rm -rf "$tmpdir"
+    [ -z "$target_tmp" ] || rm -f "$target_tmp"
+  }
+  trap cleanup EXIT
+
+  asset="sops-${latest_version}.${platform}"
+  checksums="sops-${latest_version}.checksums.txt"
+  release_url="$repo_base/releases/download/${latest_version}"
+
+  echo "==> Installing sops ${latest_version}..."
+  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$asset" -o "$tmpdir/$asset"
+  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$checksums" -o "$tmpdir/$checksums"
+
+  expected_hash="$(awk -v name="$asset" '$2 == name || $2 == "*" name { print tolower($1); exit }' "$tmpdir/$checksums")"
+  if ! printf '%s\n' "$expected_hash" | grep -Eq '^[0-9a-f]{64}$'; then
+    echo "==> Invalid checksum entry for $asset" >&2
+    return 1
+  fi
+  actual_hash="$(sha256_digest "$tmpdir/$asset")"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    echo "==> Checksum mismatch for sops ${latest_version}" >&2
+    return 1
+  fi
+
+  chmod +x "$tmpdir/$asset"
+  version_check="$("$tmpdir/$asset" --version --disable-version-check 2>/dev/null | head -1 || true)"
+  if ! printf '%s\n' "$version_check" | grep -Fqx "sops ${latest_version#v}"; then
+    echo "==> sops binary version does not match ${latest_version}" >&2
+    return 1
+  fi
+
+  mkdir -p "$HOME/.local/bin"
+  target_tmp="$(mktemp "$HOME/.local/bin/.sops.XXXXXX")"
+  install -m755 "$tmpdir/$asset" "$target_tmp"
+  mv -f "$target_tmp" "$target"
+  target_tmp=""
+  echo "==> sops ${latest_version} installed"
+)
 
 # ---------------------------------------------------------------------------
 # Obscura — Rust headless browser with V8
@@ -400,7 +561,7 @@ fi
 # steps while preserving fail-fast `set -e` semantics inside each step.
 failed=""
 for step in install_agent_clis install_mux install_pen install_delta \
-  install_rbw install_obscura install_chrome_devtools install_agent_tools; do
+  install_age install_sops install_obscura install_chrome_devtools install_agent_tools; do
   if ! bash "$0" --run-step "$step"; then
     failed="$failed $step"
   fi

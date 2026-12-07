@@ -1,0 +1,1283 @@
+#!/usr/bin/env python3
+"""Manage developer secrets, .env files, SSH keys/configs, and raw secret files with SOPS + age."""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+
+NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+KEY_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+AGE_PUB_RE = re.compile(
+    r"^(?:age1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{58}|age1pq1[qpzry9x8gf2tvdw0s3jn54khce6mua7l]{100,})$"
+)
+ENV_LINE_RE = re.compile(r"^[ \t]*(?:export[ \t]+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+STRICT_ENV_LINE_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+SSH_PUB_RE = re.compile(
+    r"^(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)|"
+    r"sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/=]+(?: [^\r\n]*)?$"
+)
+B64_BODY_RE = re.compile(r"^[A-Za-z0-9+/]{32,}$")
+ALNUM_RE = re.compile(r"^[A-Za-z0-9]+$")
+ALLOWED_META_PATHS = {"README.md", ".sops.yaml", ".gitignore", ".githooks/pre-commit"}
+SOPS_META_EXACT = {
+    "sops_lastmodified",
+    "sops_mac",
+    "sops_version",
+    "sops_unencrypted_suffix",
+    "sops_unencrypted_regex",
+    "sops_encrypted_regex",
+    "sops_shamir_threshold",
+}
+SOPS_META_PREFIXES = (
+    "sops_age__",
+    "sops_pgp__",
+    "sops_kms__",
+    "sops_gcp_kms__",
+    "sops_azure_kv__",
+    "sops_hc_vault__",
+)
+
+PRE_COMMIT_HOOK = """#!/usr/bin/env python3
+import json, pathlib, re, subprocess, sys
+
+ALLOWED = {"README.md", ".sops.yaml", ".gitignore", ".githooks/pre-commit"}
+STRICT_ENV_LINE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$")
+SSH_PUB = re.compile(
+    r"^(?:ssh-(?:ed25519|rsa|dss)|ecdsa-sha2-nistp(?:256|384|521)|"
+    r"sk-ssh-ed25519@openssh\\.com|sk-ecdsa-sha2-nistp256@openssh\\.com) [A-Za-z0-9+/=]+(?: [^\\r\\n]*)?$"
+)
+SOPS_EXACT = {
+    "sops_lastmodified",
+    "sops_mac",
+    "sops_version",
+    "sops_unencrypted_suffix",
+    "sops_unencrypted_regex",
+    "sops_encrypted_regex",
+    "sops_shamir_threshold",
+}
+SOPS_PREFIXES = (
+    "sops_age__",
+    "sops_pgp__",
+    "sops_kms__",
+    "sops_gcp_kms__",
+    "sops_azure_kv__",
+    "sops_hc_vault__",
+)
+
+def check_blob(rel: str, raw: bytes) -> None:
+    if rel in ALLOWED:
+        return
+    p = pathlib.PurePosixPath(rel)
+    if len(p.parts) == 2 and p.parts[0] == "ssh-keys" and p.name.endswith(".pub"):
+        lines = raw.decode("utf-8").splitlines()
+        if len(lines) != 1 or not SSH_PUB.fullmatch(lines[0]):
+            raise ValueError(f"{rel}: invalid OpenSSH public key")
+        return
+    if rel == "cli.env" or (len(p.parts) == 2 and p.parts[0] == "env" and p.name.endswith(".env")):
+        text = raw.decode("utf-8")
+        has_mac = has_ver = False
+        for line in text.splitlines():
+            if not line:
+                continue
+            if line.startswith("#"):
+                if line != "#" and not line.startswith("#ENC["):
+                    raise ValueError(f"{rel}: unencrypted comment line")
+                continue
+            m = STRICT_ENV_LINE.match(line)
+            if not m:
+                raise ValueError(f"{rel}: unparseable line")
+            k, v = m.group(1), m.group(2)
+            if k.endswith("_unencrypted"):
+                raise ValueError(f"{rel}: _unencrypted key is forbidden ({k})")
+            if k in SOPS_EXACT or k.startswith(SOPS_PREFIXES):
+                if k == "sops_mac" and v.startswith("ENC["):
+                    has_mac = True
+                elif k == "sops_version" and v:
+                    has_ver = True
+                continue
+            if k.startswith("sops_"):
+                raise ValueError(f"{rel}: unexpected sops_ key ({k})")
+            if v != "" and not v.startswith("ENC["):
+                raise ValueError(f"{rel}: unencrypted value for {k}")
+        if not (has_mac and has_ver):
+            raise ValueError(f"{rel}: missing SOPS metadata")
+        return
+    if len(p.parts) == 2 and p.parts[0] in {"ssh-keys", "ssh-config", "files"} and p.name.endswith(".json"):
+        obj = json.loads(raw.decode("utf-8"))
+        if not isinstance(obj, dict) or set(obj.keys()) != {"data", "sops"}:
+            raise ValueError(f"{rel}: expected SOPS binary JSON object")
+        if not str(obj.get("data", "")).startswith("ENC["):
+            raise ValueError(f"{rel}: unencrypted data field")
+        sops_meta = obj.get("sops")
+        if not isinstance(sops_meta, dict) or not str(sops_meta.get("mac", "")).startswith("ENC["):
+            raise ValueError(f"{rel}: missing SOPS MAC")
+        return
+    raise ValueError(f"{rel}: unexpected path in secrets repository")
+
+raw_diff = subprocess.check_output(["git", "diff", "--cached", "--raw", "-z", "--diff-filter=d"])
+parts = raw_diff.split(b"\\0")
+i = 0
+while i + 1 < len(parts):
+    header = parts[i].decode("utf-8")
+    if not header:
+        break
+    status = header.split()[-1]
+    dst_mode = header.split()[1]
+    if status.startswith(("R", "C")):
+        rel = parts[i + 2].decode("utf-8")
+        i += 3
+    else:
+        rel = parts[i + 1].decode("utf-8")
+        i += 2
+    try:
+        if dst_mode not in ("100644", "100755"):
+            raise ValueError(f"{rel}: disallowed git mode {dst_mode}")
+        blob = subprocess.check_output(["git", "show", f":{rel}"])
+        check_blob(rel, blob)
+    except Exception as exc:
+        print(f"pre-commit blocked: {exc}", file=sys.stderr)
+        sys.exit(1)
+"""
+
+
+class SecError(Exception):
+    def __init__(self, message: str, exit_code: int = 1):
+        super().__init__(message)
+        self.exit_code = exit_code
+
+
+def validate_name(name: str) -> str:
+    if not name or ".." in name or not NAME_RE.fullmatch(name):
+        raise SecError(f"Invalid secret name: {name!r}")
+    return name
+
+
+def validate_env_key(key: str) -> str:
+    if not KEY_RE.fullmatch(key or ""):
+        raise SecError(f"Invalid environment variable name: {key!r}")
+    if key.startswith("sops_") or key.endswith("_unencrypted"):
+        raise SecError(f"Reserved SOPS variable name is forbidden: {key!r}")
+    return key
+
+
+def validate_age_recipient(recipient: str) -> str:
+    if not AGE_PUB_RE.fullmatch(recipient or ""):
+        raise SecError(f"Invalid age recipient public key: {recipient!r}")
+    return recipient
+
+
+def validate_sops_dotenv_input(text: str, label: str) -> None:
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        m = STRICT_ENV_LINE_RE.match(line)
+        if not m:
+            raise SecError(
+                f"{label}: line {lineno}: SOPS dotenv requires unindented '#' comments and single-line KEY=value lines"
+            )
+        validate_env_key(m.group(1))
+
+
+def parse_cli_dotenv(text: str, label: str = "cli.env") -> dict[str, str]:
+    entries: dict[str, str] = {}
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if not line or line.startswith("#"):
+            continue
+        m = STRICT_ENV_LINE_RE.match(line)
+        if not m:
+            raise SecError(f"{label}: line {lineno}: cannot parse KEY=value")
+        entries[validate_env_key(m.group(1))] = m.group(2)
+    return entries
+
+
+def _quote_closes(text: str, quote: str) -> bool:
+    i = 0
+    while i < len(text):
+        ch = text[i]
+        if quote == '"' and ch == "\\":
+            i += 2
+            continue
+        if ch == quote:
+            return True
+        i += 1
+    return False
+
+
+def parse_dotenv(text: str, label: str = ".env") -> tuple[dict[str, str], set[str]]:
+    entries: dict[str, str] = {}
+    withheld: set[str] = set()
+    pending = ""
+    acc_key = ""
+    acc_quote = ""
+    acc_lines: list[str] = []
+    start_line = 0
+    prev_b64 = False
+
+    for lineno, line in enumerate(text.splitlines(), 1):
+        if pending == "quote":
+            acc_lines.append(line)
+            if _quote_closes(line, acc_quote):
+                entries.setdefault(acc_key, "\n".join(acc_lines))
+                pending = ""
+                prev_b64 = False
+            continue
+        if pending == "pem":
+            acc_lines.append(line)
+            if "-----END" in line:
+                entries.setdefault(acc_key, "\n".join(acc_lines))
+                pending = ""
+                prev_b64 = False
+            continue
+
+        stripped = line.strip()
+        if not stripped or stripped.startswith("#"):
+            prev_b64 = False
+            continue
+
+        match = ENV_LINE_RE.match(line)
+        if not match:
+            raise SecError(f"{label}: line {lineno}: cannot parse as KEY=value")
+
+        key, value = match.group(1), match.group(2)
+        if value[:1] in ('"', "'") and not _quote_closes(value[1:], value[0]):
+            pending = "quote"
+            acc_key = key
+            acc_quote = value[0]
+            acc_lines = [value]
+            start_line = lineno
+            prev_b64 = False
+            continue
+        if value.startswith("-----BEGIN"):
+            pending = "pem"
+            acc_key = key
+            acc_lines = [value]
+            start_line = lineno
+            prev_b64 = False
+            continue
+
+        trimmed = value.rstrip()
+        if prev_b64 and trimmed in ("", "=", "==") and ALNUM_RE.fullmatch(key):
+            withheld.add(key)
+        prev_b64 = bool(B64_BODY_RE.fullmatch(trimmed))
+        entries.setdefault(key, value)
+
+    if pending == "quote":
+        raise SecError(f"{label}: unterminated quoted value for {acc_key} (starts at line {start_line})")
+    if pending == "pem":
+        raise SecError(f"{label}: unterminated PEM block for {acc_key} (starts at line {start_line})")
+    return entries, withheld
+
+
+def diff_dotenv(
+    stored_text: str,
+    local_text: str,
+    stored_label: str,
+    local_label: str,
+    show_values: bool = False,
+) -> tuple[int, str]:
+    stored_map, stored_chunks = parse_dotenv(stored_text, stored_label)
+    local_map, local_chunks = parse_dotenv(local_text, local_label)
+    chunk_keys = stored_chunks | local_chunks
+
+    lines: list[str] = []
+    differ = stored_only = local_only = same = withheld_count = 0
+
+    def fmt_val(val: str) -> str:
+        return val.replace("\n", "\\n")
+
+    for key in sorted(set(stored_map) | set(local_map)):
+        is_chunk = (not show_values) and (key in chunk_keys)
+        shown = "<withheld>" if is_chunk else key
+        if key not in stored_map:
+            local_only += 1
+            lines.append(f"+ {shown}")
+            if show_values:
+                lines.append(f"    local:     {fmt_val(local_map[key])}")
+            elif is_chunk:
+                withheld_count += 1
+        elif key not in local_map:
+            stored_only += 1
+            lines.append(f"- {shown}")
+            if show_values:
+                lines.append(f"    stored:    {fmt_val(stored_map[key])}")
+            elif is_chunk:
+                withheld_count += 1
+        elif stored_map[key] != local_map[key]:
+            differ += 1
+            lines.append(f"~ {shown}")
+            if show_values:
+                lines.append(f"    stored:    {fmt_val(stored_map[key])}")
+                lines.append(f"    local:     {fmt_val(local_map[key])}")
+            elif is_chunk:
+                withheld_count += 1
+        else:
+            same += 1
+
+    if withheld_count > 0:
+        lines.append(
+            f"# {withheld_count} key name(s) withheld: they look like a base64 value wrapped without quotes; "
+            "quote the value, or use --values to see them"
+        )
+    lines.append(
+        f"# {stored_label} vs {local_label}: {differ} differ, {stored_only} stored-only, "
+        f"{local_only} local-only, {same} identical"
+    )
+    code = 1 if (differ + stored_only + local_only) > 0 else 0
+    return code, "\n".join(lines) + "\n"
+
+
+def render_secrets_exports(entries: dict[str, str]) -> str:
+    out = ["# Generated by sec load"]
+    for key in sorted(entries):
+        validate_env_key(key)
+        escaped = entries[key].replace("'", "'\\''")
+        out.append(f"export {key}='{escaped}'")
+    return "\n".join(out) + "\n"
+
+
+def render_sops_yaml(recipients: list[tuple[str, str]]) -> str:
+    if not recipients:
+        raise SecError("At least one age recipient is required")
+    keys: list[str] = []
+    lines = ["# Managed by sec"]
+    for pub, label in recipients:
+        validate_age_recipient(pub)
+        clean_label = (label or "").strip().replace("\n", " ")
+        lines.append(f"# recipient: {pub}" + (f" {clean_label}" if clean_label else ""))
+        keys.append(pub)
+    lines.append("creation_rules:")
+    lines.append(f"  - age: {','.join(keys)}")
+    return "\n".join(lines) + "\n"
+
+
+def parse_sops_recipients(yaml_text: str) -> list[tuple[str, str]]:
+    labels: dict[str, str] = {}
+    keys: list[str] = []
+    for line in yaml_text.splitlines():
+        s = line.strip()
+        if s.startswith("# recipient:"):
+            rest = s[len("# recipient:") :].strip()
+            parts = rest.split(None, 1)
+            if parts:
+                labels[parts[0]] = parts[1] if len(parts) > 1 else ""
+        elif s.startswith("- age:") or s.startswith("age:"):
+            raw = s.split("age:", 1)[1].strip()
+            for item in raw.split(","):
+                k = item.strip()
+                if k and AGE_PUB_RE.fullmatch(k) and k not in keys:
+                    keys.append(k)
+    return [(k, labels.get(k, "")) for k in keys]
+
+
+def verify_sops_encrypted(rel_path: str, content: bytes) -> None:
+    if rel_path in ALLOWED_META_PATHS:
+        return
+    p = pathlib.PurePosixPath(rel_path)
+    if len(p.parts) == 2 and p.parts[0] == "ssh-keys" and p.name.endswith(".pub"):
+        try:
+            lines = content.decode("utf-8").splitlines()
+        except UnicodeDecodeError as exc:
+            raise SecError(f"{rel_path}: invalid UTF-8") from exc
+        if len(lines) != 1 or not SSH_PUB_RE.fullmatch(lines[0]):
+            raise SecError(f"{rel_path}: invalid OpenSSH public key")
+        return
+
+    if rel_path == "cli.env" or (len(p.parts) == 2 and p.parts[0] == "env" and p.name.endswith(".env")):
+        try:
+            text = content.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise SecError(f"{rel_path}: invalid UTF-8") from exc
+        has_mac = has_ver = False
+        for line in text.splitlines():
+            if not line:
+                continue
+            if line.startswith("#"):
+                if line != "#" and not line.startswith("#ENC["):
+                    raise SecError(f"{rel_path}: plaintext comment detected")
+                continue
+            m = STRICT_ENV_LINE_RE.match(line)
+            if not m:
+                raise SecError(f"{rel_path}: unparseable line in encrypted dotenv")
+            k, v = m.group(1), m.group(2)
+            if k.endswith("_unencrypted"):
+                raise SecError(f"{rel_path}: _unencrypted suffix is forbidden ({k})")
+            if k in SOPS_META_EXACT or k.startswith(SOPS_META_PREFIXES):
+                if k == "sops_mac" and v.startswith("ENC["):
+                    has_mac = True
+                elif k == "sops_version" and v:
+                    has_ver = True
+                continue
+            if k.startswith("sops_"):
+                raise SecError(f"{rel_path}: unexpected sops_ key ({k})")
+            if v != "" and not v.startswith("ENC["):
+                raise SecError(f"{rel_path}: plaintext value detected for {k}")
+        if not (has_mac and has_ver):
+            raise SecError(f"{rel_path}: missing SOPS metadata")
+        return
+
+    if len(p.parts) == 2 and p.parts[0] in {"ssh-keys", "ssh-config", "files"} and p.name.endswith(".json"):
+        try:
+            obj = json.loads(content.decode("utf-8"))
+        except Exception as exc:
+            raise SecError(f"{rel_path}: invalid JSON") from exc
+        if not isinstance(obj, dict) or set(obj.keys()) != {"data", "sops"}:
+            raise SecError(f"{rel_path}: expected SOPS binary JSON object")
+        if not str(obj.get("data", "")).startswith("ENC["):
+            raise SecError(f"{rel_path}: plaintext data detected")
+        sops_meta = obj.get("sops")
+        if not isinstance(sops_meta, dict) or not str(sops_meta.get("mac", "")).startswith("ENC["):
+            raise SecError(f"{rel_path}: missing SOPS MAC")
+        return
+
+    raise SecError(f"{rel_path}: unexpected file path in secrets repository")
+
+
+class Config:
+    def __init__(self) -> None:
+        home = pathlib.Path.home()
+        self.repo = pathlib.Path(os.environ.get("SECRETS_REPO", str(home / "projects" / "household" / "secrets")))
+        self.age_key = pathlib.Path(os.environ.get("SOPS_AGE_KEY_FILE", str(home / ".config" / "age" / "keys.txt")))
+        self.secrets_file = pathlib.Path(os.environ.get("SEC_SECRETS_FILE", str(home / ".config" / ".secrets")))
+        self.ssh_dir = pathlib.Path(os.environ.get("SEC_SSH_DIR", str(home / ".ssh")))
+        self.no_sync = os.environ.get("SEC_NO_SYNC", "") == "1"
+
+    def sops_env(self) -> dict[str, str]:
+        return {**os.environ, "SOPS_AGE_KEY_FILE": str(self.age_key)}
+
+
+def atomic_write_bytes(target: pathlib.Path, data: bytes, mode: int = 0o600, dir_mode: int = 0o700) -> None:
+    if not target.parent.exists():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(target.parent, dir_mode)
+    tmp_name = None
+    try:
+        with tempfile.NamedTemporaryFile("wb", dir=target.parent, prefix=f".{target.name}.", delete=False) as fh:
+            tmp_name = fh.name
+            fh.write(data)
+        os.chmod(tmp_name, mode)
+        os.replace(tmp_name, target)
+        tmp_name = None
+    finally:
+        if tmp_name is not None:
+            try:
+                os.unlink(tmp_name)
+            except OSError:
+                pass
+
+
+def run_cmd(
+    cmd: list[str],
+    *,
+    env: dict[str, str] | None = None,
+    input_bytes: bytes | None = None,
+    cwd: pathlib.Path | None = None,
+) -> bytes:
+    try:
+        proc = subprocess.run(cmd, env=env, input=input_bytes, cwd=cwd, capture_output=True, check=False)
+    except FileNotFoundError as exc:
+        raise SecError(f"Required command not found: {cmd[0]}") from exc
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        err = re.sub(r"(invalid dotenv input line:).*", r"\1 <redacted>", err)
+        raise SecError(err or f"Command failed ({proc.returncode}): {' '.join(cmd)}")
+    return proc.stdout
+
+
+def ensure_age_key(cfg: Config, create: bool = False) -> str:
+    if not cfg.age_key.is_file():
+        if not create:
+            raise SecError(f"Age key file not found at {cfg.age_key} (run 'sec init' or place your machine key)")
+        cfg.age_key.parent.mkdir(parents=True, exist_ok=True)
+        os.chmod(cfg.age_key.parent, 0o700)
+        tmp_key = cfg.age_key.parent / f".keys.txt.{os.getpid()}"
+        try:
+            run_cmd(["age-keygen", "-o", str(tmp_key)])
+            os.chmod(tmp_key, 0o600)
+            os.replace(tmp_key, cfg.age_key)
+        finally:
+            if tmp_key.exists():
+                tmp_key.unlink()
+    pubs = [
+        validate_age_recipient(line.strip())
+        for line in run_cmd(["age-keygen", "-y", str(cfg.age_key)]).decode("utf-8").splitlines()
+        if line.strip()
+    ]
+    if not pubs:
+        raise SecError(f"No valid age identities found in {cfg.age_key}")
+    return pubs[0]
+
+
+def ensure_repo_hooks(repo: pathlib.Path) -> None:
+    if not (repo / ".git").exists():
+        return
+    hook_path = repo / ".githooks" / "pre-commit"
+    if not hook_path.is_file() or hook_path.read_text(encoding="utf-8") != PRE_COMMIT_HOOK:
+        atomic_write_bytes(hook_path, PRE_COMMIT_HOOK.encode("utf-8"), mode=0o755, dir_mode=0o755)
+    current = subprocess.run(
+        ["git", "-C", str(repo), "config", "--local", "--get", "core.hooksPath"],
+        capture_output=True,
+        text=True,
+    )
+    if current.stdout.strip() != ".githooks":
+        run_cmd(["git", "-C", str(repo), "config", "--local", "core.hooksPath", ".githooks"])
+
+
+def require_repo(cfg: Config) -> None:
+    if not (cfg.repo / ".sops.yaml").is_file():
+        raise SecError(f"Secrets repository not initialized at {cfg.repo} (missing .sops.yaml)")
+    ensure_repo_hooks(cfg.repo)
+
+
+def git_has_upstream(repo: pathlib.Path) -> bool:
+    res = subprocess.run(
+        ["git", "-C", str(repo), "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+        capture_output=True,
+        text=True,
+    )
+    return res.returncode == 0
+
+
+def git_pull_if_ready(cfg: Config, offline: bool = False) -> None:
+    if offline or cfg.no_sync or not (cfg.repo / ".git").exists() or not git_has_upstream(cfg.repo):
+        return
+    run_cmd(["git", "-C", str(cfg.repo), "pull", "--rebase", "--autostash"])
+
+
+def split_offline_flag(args: list[str], usage_msg: str) -> tuple[bool, list[str]]:
+    offline = False
+    pos: list[str] = []
+    opts = True
+    for arg in args:
+        if opts and arg == "--":
+            opts = False
+        elif opts and arg == "--offline":
+            offline = True
+        elif opts and arg.startswith("-"):
+            raise SecError(f"Unknown option: {arg}\n{usage_msg}")
+        else:
+            pos.append(arg)
+    return offline, pos
+
+
+def git_commit_and_sync(cfg: Config, paths: list[str], message: str) -> None:
+    if not (cfg.repo / ".git").exists():
+        return
+    ensure_repo_hooks(cfg.repo)
+    run_cmd(["git", "-C", str(cfg.repo), "add", "-A", "--", *paths])
+    diff_res = subprocess.run(["git", "-C", str(cfg.repo), "diff", "--cached", "--quiet"])
+    if diff_res.returncode == 0:
+        return
+    run_cmd(["git", "-C", str(cfg.repo), "commit", "-m", message])
+    if not cfg.no_sync and git_has_upstream(cfg.repo):
+        run_cmd(["git", "-C", str(cfg.repo), "pull", "--rebase", "--autostash"])
+        run_cmd(["git", "-C", str(cfg.repo), "push"])
+
+
+def sops_encrypt_dotenv(cfg: Config, plaintext: str, target: pathlib.Path, label: str = ".env") -> None:
+    validate_sops_dotenv_input(plaintext, label)
+    ensure_age_key(cfg, create=False)
+    enc = run_cmd(
+        [
+            "sops",
+            "--config",
+            str(cfg.repo / ".sops.yaml"),
+            "-e",
+            "--input-type",
+            "dotenv",
+            "--output-type",
+            "dotenv",
+            "/dev/stdin",
+        ],
+        env=cfg.sops_env(),
+        input_bytes=plaintext.encode("utf-8"),
+    )
+    rel = target.relative_to(cfg.repo).as_posix()
+    verify_sops_encrypted(rel, enc)
+    atomic_write_bytes(target, enc, mode=0o600, dir_mode=0o755)
+
+
+def sops_decrypt_dotenv(cfg: Config, source: pathlib.Path) -> str:
+    if not source.is_file():
+        raise SecError(f"Secret file not found: {source.name}")
+    ensure_age_key(cfg, create=False)
+    dec = run_cmd(
+        ["sops", "-d", "--input-type", "dotenv", "--output-type", "dotenv", str(source)],
+        env=cfg.sops_env(),
+    )
+    return dec.decode("utf-8")
+
+
+def sops_encrypt_binary(cfg: Config, raw: bytes, target: pathlib.Path) -> None:
+    ensure_age_key(cfg, create=False)
+    enc = run_cmd(
+        [
+            "sops",
+            "--config",
+            str(cfg.repo / ".sops.yaml"),
+            "-e",
+            "--input-type",
+            "binary",
+            "--output-type",
+            "json",
+            "/dev/stdin",
+        ],
+        env=cfg.sops_env(),
+        input_bytes=raw,
+    )
+    rel = target.relative_to(cfg.repo).as_posix()
+    verify_sops_encrypted(rel, enc)
+    atomic_write_bytes(target, enc, mode=0o600, dir_mode=0o755)
+
+
+def sops_decrypt_binary(cfg: Config, source: pathlib.Path) -> bytes:
+    if not source.is_file():
+        raise SecError(f"Secret item not found: {source.stem}")
+    ensure_age_key(cfg, create=False)
+    return run_cmd(
+        ["sops", "-d", "--input-type", "json", "--output-type", "binary", str(source)],
+        env=cfg.sops_env(),
+    )
+
+
+def encrypted_repo_files(repo: pathlib.Path) -> list[pathlib.Path]:
+    files: list[pathlib.Path] = []
+    if (repo / "cli.env").is_file():
+        files.append(repo / "cli.env")
+    for sub, ext in (("env", ".env"), ("ssh-keys", ".json"), ("ssh-config", ".json"), ("files", ".json")):
+        d = repo / sub
+        if d.is_dir():
+            files.extend(sorted(p for p in d.iterdir() if p.is_file() and p.name.endswith(ext)))
+    return files
+
+
+def write_local_secrets_file(cfg: Config, entries: dict[str, str]) -> None:
+    rendered = render_secrets_exports(entries)
+    atomic_write_bytes(cfg.secrets_file, rendered.encode("utf-8"), mode=0o600, dir_mode=0o700)
+
+
+def load_cli_entries(cfg: Config) -> dict[str, str]:
+    cli_path = cfg.repo / "cli.env"
+    if not cli_path.is_file():
+        return {}
+    text = sops_decrypt_dotenv(cfg, cli_path)
+    return parse_cli_dotenv(text, "cli.env")
+
+
+def save_cli_entries(cfg: Config, entries: dict[str, str]) -> None:
+    cli_path = cfg.repo / "cli.env"
+    if entries:
+        body = "\n".join(f"{k}={entries[k]}" for k in sorted(entries)) + "\n"
+        sops_encrypt_dotenv(cfg, body, cli_path, "cli.env")
+    elif cli_path.exists():
+        cli_path.unlink()
+
+
+def cmd_init(cfg: Config, args: list[str]) -> int:
+    label = socket.gethostname()
+    extra_recipients: list[tuple[str, str]] = []
+    i = 0
+    while i < len(args):
+        if args[i] == "--label" and i + 1 < len(args):
+            label = args[i + 1]
+            i += 2
+        elif args[i] == "--recipient" and i + 1 < len(args):
+            extra_recipients.append((validate_age_recipient(args[i + 1]), ""))
+            i += 2
+        else:
+            raise SecError(f"Unknown init argument: {args[i]}")
+
+    pub = ensure_age_key(cfg, create=True)
+    cfg.repo.mkdir(parents=True, exist_ok=True)
+    if not (cfg.repo / ".git").exists():
+        run_cmd(["git", "init", str(cfg.repo)])
+    ensure_repo_hooks(cfg.repo)
+
+    sops_path = cfg.repo / ".sops.yaml"
+    recipients = parse_sops_recipients(sops_path.read_text(encoding="utf-8")) if sops_path.is_file() else []
+    existing_pubs = {r[0] for r in recipients}
+    if pub not in existing_pubs:
+        recipients.append((pub, label))
+        existing_pubs.add(pub)
+    for r_pub, r_lbl in extra_recipients:
+        if r_pub not in existing_pubs:
+            recipients.append((r_pub, r_lbl))
+            existing_pubs.add(r_pub)
+
+    atomic_write_bytes(sops_path, render_sops_yaml(recipients).encode("utf-8"), mode=0o644, dir_mode=0o755)
+    readme = cfg.repo / "README.md"
+    if not readme.exists():
+        atomic_write_bytes(
+            readme,
+            b"# secrets\n\nEncrypted machine and project secrets managed by `sec` (SOPS + age).\n",
+            mode=0o644,
+            dir_mode=0o755,
+        )
+    git_commit_and_sync(cfg, [".sops.yaml", "README.md", ".githooks/pre-commit"], "chore: initialize secrets repository")
+    print(pub)
+    return 0
+
+
+def cmd_cli(cfg: Config, sub: str, args: list[str]) -> int:
+    require_repo(cfg)
+    if sub == "set":
+        if len(args) != 2:
+            raise SecError("Usage: sec set <KEY> <VALUE>")
+        key = validate_env_key(args[0])
+        val = args[1]
+        if "\n" in val or "\r" in val:
+            raise SecError("Multi-line values are not supported in cli.env; use 'sec file save'")
+        git_pull_if_ready(cfg)
+        entries = load_cli_entries(cfg)
+        entries[key] = val
+        save_cli_entries(cfg, entries)
+        write_local_secrets_file(cfg, entries)
+        git_commit_and_sync(cfg, ["cli.env"], f"chore(cli): set {key}")
+        return 0
+    if sub == "load":
+        offline, pos = split_offline_flag(args, "Usage: sec load [--offline]")
+        if pos:
+            raise SecError("Usage: sec load [--offline]")
+        git_pull_if_ready(cfg, offline=offline)
+        entries = load_cli_entries(cfg)
+        write_local_secrets_file(cfg, entries)
+        return 0
+    if sub == "get":
+        if len(args) != 1:
+            raise SecError("Usage: sec get <KEY>")
+        key = validate_env_key(args[0])
+        entries = load_cli_entries(cfg)
+        if key not in entries:
+            raise SecError(f"Secret {key!r} not found")
+        print(entries[key])
+        return 0
+    if sub == "list":
+        if args:
+            raise SecError("Usage: sec list")
+        for key in sorted(load_cli_entries(cfg)):
+            print(key)
+        return 0
+    if sub == "rm":
+        if len(args) != 1:
+            raise SecError("Usage: sec rm <KEY>")
+        key = validate_env_key(args[0])
+        git_pull_if_ready(cfg)
+        entries = load_cli_entries(cfg)
+        if key not in entries:
+            raise SecError(f"Secret {key!r} not found")
+        del entries[key]
+        save_cli_entries(cfg, entries)
+        write_local_secrets_file(cfg, entries)
+        git_commit_and_sync(cfg, ["cli.env"], f"chore(cli): remove {key}")
+        return 0
+    raise SecError(f"Unknown command: {sub}")
+
+
+def cmd_env(cfg: Config, args: list[str]) -> int:
+    require_repo(cfg)
+    if not args:
+        raise SecError("Usage: sec env <save|load|diff|get|keys|list|rm> ...")
+    sub, rest = args[0], args[1:]
+    env_dir = cfg.repo / "env"
+
+    if sub == "save":
+        if not (1 <= len(rest) <= 2):
+            raise SecError("Usage: sec env save <name> [file]")
+        name = validate_name(rest[0])
+        src = pathlib.Path(rest[1] if len(rest) == 2 else "./.env")
+        if not src.is_file():
+            raise SecError(f"Env file not found at {src}")
+        text = src.read_text(encoding="utf-8")
+        validate_sops_dotenv_input(text, str(src))
+        git_pull_if_ready(cfg)
+        target = env_dir / f"{name}.env"
+        sops_encrypt_dotenv(cfg, text, target, str(src))
+        git_commit_and_sync(cfg, [f"env/{name}.env"], f"chore(env): save {name}")
+        return 0
+
+    if sub == "load":
+        offline, pos = split_offline_flag(rest, "Usage: sec env load [--offline] <name> [file]")
+        if not (1 <= len(pos) <= 2):
+            raise SecError("Usage: sec env load [--offline] <name> [file]")
+        name = validate_name(pos[0])
+        dst = pathlib.Path(pos[1] if len(pos) == 2 else "./.env")
+        git_pull_if_ready(cfg, offline=offline)
+        text = sops_decrypt_dotenv(cfg, env_dir / f"{name}.env")
+        atomic_write_bytes(dst, text.encode("utf-8"), mode=0o600, dir_mode=0o700)
+        return 0
+
+    if sub == "diff":
+        show_values = False
+        pos: list[str] = []
+        opts = True
+        for arg in rest:
+            if opts and arg == "--":
+                opts = False
+            elif opts and arg in ("--values", "-v"):
+                show_values = True
+            elif opts and arg.startswith("-"):
+                raise SecError(f"Unknown diff option: {arg}", exit_code=2)
+            else:
+                pos.append(arg)
+        if not (1 <= len(pos) <= 2):
+            raise SecError("Usage: sec env diff [--values|-v] <name> [file]", exit_code=2)
+        try:
+            name = validate_name(pos[0])
+            local_file = pathlib.Path(pos[1] if len(pos) == 2 else "./.env")
+            if not local_file.is_file():
+                raise SecError(f"Env file not found at {local_file}", exit_code=2)
+            stored_file = env_dir / f"{name}.env"
+            if not stored_file.is_file():
+                raise SecError(f"Stored env {name!r} not found", exit_code=2)
+            stored_text = sops_decrypt_dotenv(cfg, stored_file)
+            local_text = local_file.read_text(encoding="utf-8")
+            code, report = diff_dotenv(stored_text, local_text, name, str(local_file), show_values=show_values)
+        except SecError as exc:
+            raise SecError(str(exc), exit_code=2) from exc
+        sys.stdout.write(report)
+        return code
+
+    if sub == "get":
+        if len(rest) != 2:
+            raise SecError("Usage: sec env get <name> <KEY>")
+        name = validate_name(rest[0])
+        key = validate_env_key(rest[1])
+        entries, _ = parse_dotenv(sops_decrypt_dotenv(cfg, env_dir / f"{name}.env"), name)
+        if key not in entries:
+            raise SecError(f"Variable {key!r} not found in env {name!r}")
+        print(entries[key])
+        return 0
+
+    if sub == "keys":
+        if len(rest) != 1:
+            raise SecError("Usage: sec env keys <name>")
+        name = validate_name(rest[0])
+        entries, _ = parse_dotenv(sops_decrypt_dotenv(cfg, env_dir / f"{name}.env"), name)
+        for k in entries:
+            print(k)
+        return 0
+
+    if sub == "list":
+        if rest:
+            raise SecError("Usage: sec env list")
+        if env_dir.is_dir():
+            for p in sorted(env_dir.glob("*.env")):
+                print(p.stem)
+        return 0
+
+    if sub == "rm":
+        if len(rest) != 1:
+            raise SecError("Usage: sec env rm <name>")
+        name = validate_name(rest[0])
+        git_pull_if_ready(cfg)
+        target = env_dir / f"{name}.env"
+        if not target.is_file():
+            raise SecError(f"Stored env {name!r} not found")
+        target.unlink()
+        git_commit_and_sync(cfg, [f"env/{name}.env"], f"chore(env): remove {name}")
+        return 0
+
+    raise SecError(f"Unknown env subcommand: {sub}")
+
+
+def cmd_ssh_key(cfg: Config, args: list[str]) -> int:
+    require_repo(cfg)
+    if not args:
+        raise SecError("Usage: sec ssh-key <generate|save|load|public|private|list|rm> ...")
+    sub, rest = args[0], args[1:]
+    key_dir = cfg.repo / "ssh-keys"
+
+    if sub == "generate":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-key generate <name>")
+        name = validate_name(rest[0])
+        git_pull_if_ready(cfg)
+        priv_store = key_dir / f"{name}.json"
+        pub_store = key_dir / f"{name}.pub"
+        if priv_store.exists() or pub_store.exists():
+            raise SecError(f"SSH key {name!r} already exists; remove it first")
+        with tempfile.TemporaryDirectory(prefix="sec-ssh-key-") as tmp:
+            os.chmod(tmp, 0o700)
+            tmp_key = pathlib.Path(tmp) / "key"
+            run_cmd(["ssh-keygen", "-t", "ed25519", "-N", "", "-C", name, "-f", str(tmp_key), "-q"])
+            priv_bytes = tmp_key.read_bytes()
+            pub_lines = tmp_key.with_suffix(".pub").read_text(encoding="utf-8").splitlines()
+            if not pub_lines or not SSH_PUB_RE.fullmatch(pub_lines[0]):
+                raise SecError("Generated public key is invalid")
+            pub_line = pub_lines[0] + "\n"
+        sops_encrypt_binary(cfg, priv_bytes, priv_store)
+        atomic_write_bytes(pub_store, pub_line.encode("utf-8"), mode=0o644, dir_mode=0o755)
+        git_commit_and_sync(cfg, [f"ssh-keys/{name}.json", f"ssh-keys/{name}.pub"], f"chore(ssh-key): generate {name}")
+        sys.stdout.write(pub_line)
+        return 0
+
+    if sub == "save":
+        if not (1 <= len(rest) <= 2):
+            raise SecError("Usage: sec ssh-key save <name> [filename]")
+        name = validate_name(rest[0])
+        filename = validate_name(rest[1] if len(rest) == 2 else "id_ed25519")
+        priv_file = cfg.ssh_dir / filename
+        pub_file = cfg.ssh_dir / f"{filename}.pub"
+        if not priv_file.is_file() or not pub_file.is_file():
+            raise SecError(f"SSH key pair not found at {priv_file}(.pub)")
+        pub_lines = pub_file.read_text(encoding="utf-8").splitlines()
+        if not pub_lines or not SSH_PUB_RE.fullmatch(pub_lines[0]):
+            raise SecError(f"Invalid or empty SSH public key at {pub_file}")
+        pub_line = pub_lines[0] + "\n"
+        git_pull_if_ready(cfg)
+        sops_encrypt_binary(cfg, priv_file.read_bytes(), key_dir / f"{name}.json")
+        atomic_write_bytes(key_dir / f"{name}.pub", pub_line.encode("utf-8"), mode=0o644, dir_mode=0o755)
+        git_commit_and_sync(cfg, [f"ssh-keys/{name}.json", f"ssh-keys/{name}.pub"], f"chore(ssh-key): save {name}")
+        return 0
+
+    if sub == "load":
+        offline, pos = split_offline_flag(rest, "Usage: sec ssh-key load [--offline] <name> [filename]")
+        if not (1 <= len(pos) <= 2):
+            raise SecError("Usage: sec ssh-key load [--offline] <name> [filename]")
+        name = validate_name(pos[0])
+        filename = validate_name(pos[1] if len(pos) == 2 else "id_ed25519")
+        git_pull_if_ready(cfg, offline=offline)
+        priv_bytes = sops_decrypt_binary(cfg, key_dir / f"{name}.json")
+        pub_store = key_dir / f"{name}.pub"
+        atomic_write_bytes(cfg.ssh_dir / filename, priv_bytes, mode=0o600, dir_mode=0o700)
+        if pub_store.is_file():
+            atomic_write_bytes(cfg.ssh_dir / f"{filename}.pub", pub_store.read_bytes(), mode=0o644, dir_mode=0o700)
+        return 0
+
+    if sub == "public":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-key public <name>")
+        name = validate_name(rest[0])
+        pub_store = key_dir / f"{name}.pub"
+        if not pub_store.is_file():
+            raise SecError(f"Public key not found for {name!r}")
+        sys.stdout.write(pub_store.read_text(encoding="utf-8"))
+        return 0
+
+    if sub == "private":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-key private <name>")
+        name = validate_name(rest[0])
+        sys.stdout.buffer.write(sops_decrypt_binary(cfg, key_dir / f"{name}.json"))
+        return 0
+
+    if sub == "list":
+        if rest:
+            raise SecError("Usage: sec ssh-key list")
+        if key_dir.is_dir():
+            for p in sorted(key_dir.glob("*.json")):
+                print(p.stem)
+        return 0
+
+    if sub == "rm":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-key rm <name>")
+        name = validate_name(rest[0])
+        git_pull_if_ready(cfg)
+        priv_store = key_dir / f"{name}.json"
+        pub_store = key_dir / f"{name}.pub"
+        if not priv_store.is_file():
+            raise SecError(f"SSH key {name!r} not found")
+        priv_store.unlink()
+        pub_store.unlink(missing_ok=True)
+        git_commit_and_sync(cfg, [f"ssh-keys/{name}.json", f"ssh-keys/{name}.pub"], f"chore(ssh-key): remove {name}")
+        return 0
+
+    raise SecError(f"Unknown ssh-key subcommand: {sub}")
+
+
+def cmd_ssh_config(cfg: Config, args: list[str]) -> int:
+    require_repo(cfg)
+    if not args:
+        raise SecError("Usage: sec ssh-config <save|load|load-all|cat|list|rm> ...")
+    sub, rest = args[0], args[1:]
+    conf_store_dir = cfg.repo / "ssh-config"
+    local_conf_dir = cfg.ssh_dir / "conf.d"
+
+    if sub == "save":
+        if not (1 <= len(rest) <= 2):
+            raise SecError("Usage: sec ssh-config save <name> [file]")
+        name = validate_name(rest[0])
+        src = pathlib.Path(rest[1]) if len(rest) == 2 else (local_conf_dir / f"{name}.conf")
+        if not src.is_file():
+            raise SecError(f"SSH config not found at {src}")
+        git_pull_if_ready(cfg)
+        sops_encrypt_binary(cfg, src.read_bytes(), conf_store_dir / f"{name}.json")
+        git_commit_and_sync(cfg, [f"ssh-config/{name}.json"], f"chore(ssh-config): save {name}")
+        return 0
+
+    if sub == "load":
+        offline, pos = split_offline_flag(rest, "Usage: sec ssh-config load [--offline] <name>")
+        if len(pos) != 1:
+            raise SecError("Usage: sec ssh-config load [--offline] <name>")
+        name = validate_name(pos[0])
+        git_pull_if_ready(cfg, offline=offline)
+        raw = sops_decrypt_binary(cfg, conf_store_dir / f"{name}.json")
+        atomic_write_bytes(local_conf_dir / f"{name}.conf", raw, mode=0o600, dir_mode=0o700)
+        return 0
+
+    if sub == "load-all":
+        offline, pos = split_offline_flag(rest, "Usage: sec ssh-config load-all [--offline]")
+        if pos:
+            raise SecError("Usage: sec ssh-config load-all [--offline]")
+        git_pull_if_ready(cfg, offline=offline)
+        if conf_store_dir.is_dir():
+            for p in sorted(conf_store_dir.glob("*.json")):
+                raw = sops_decrypt_binary(cfg, p)
+                atomic_write_bytes(local_conf_dir / f"{p.stem}.conf", raw, mode=0o600, dir_mode=0o700)
+        return 0
+
+    if sub == "cat":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-config cat <name>")
+        name = validate_name(rest[0])
+        sys.stdout.buffer.write(sops_decrypt_binary(cfg, conf_store_dir / f"{name}.json"))
+        return 0
+
+    if sub == "list":
+        if rest:
+            raise SecError("Usage: sec ssh-config list")
+        if conf_store_dir.is_dir():
+            for p in sorted(conf_store_dir.glob("*.json")):
+                print(p.stem)
+        return 0
+
+    if sub == "rm":
+        if len(rest) != 1:
+            raise SecError("Usage: sec ssh-config rm <name>")
+        name = validate_name(rest[0])
+        git_pull_if_ready(cfg)
+        target = conf_store_dir / f"{name}.json"
+        if not target.is_file():
+            raise SecError(f"SSH config {name!r} not found")
+        target.unlink()
+        git_commit_and_sync(cfg, [f"ssh-config/{name}.json"], f"chore(ssh-config): remove {name}")
+        return 0
+
+    raise SecError(f"Unknown ssh-config subcommand: {sub}")
+
+
+def cmd_file(cfg: Config, args: list[str]) -> int:
+    require_repo(cfg)
+    if not args:
+        raise SecError("Usage: sec file <save|load|cat|list|rm> ...")
+    sub, rest = args[0], args[1:]
+    files_dir = cfg.repo / "files"
+
+    if sub == "save":
+        if len(rest) != 2:
+            raise SecError("Usage: sec file save <name> <path>")
+        name = validate_name(rest[0])
+        src = pathlib.Path(rest[1])
+        if not src.is_file():
+            raise SecError(f"File not found at {src}")
+        git_pull_if_ready(cfg)
+        sops_encrypt_binary(cfg, src.read_bytes(), files_dir / f"{name}.json")
+        git_commit_and_sync(cfg, [f"files/{name}.json"], f"chore(file): save {name}")
+        return 0
+
+    if sub == "load":
+        offline, pos = split_offline_flag(rest, "Usage: sec file load [--offline] <name> <path>")
+        if len(pos) != 2:
+            raise SecError("Usage: sec file load [--offline] <name> <path>")
+        name = validate_name(pos[0])
+        dst = pathlib.Path(pos[1])
+        git_pull_if_ready(cfg, offline=offline)
+        raw = sops_decrypt_binary(cfg, files_dir / f"{name}.json")
+        atomic_write_bytes(dst, raw, mode=0o600, dir_mode=0o700)
+        return 0
+
+    if sub == "cat":
+        if len(rest) != 1:
+            raise SecError("Usage: sec file cat <name>")
+        name = validate_name(rest[0])
+        sys.stdout.buffer.write(sops_decrypt_binary(cfg, files_dir / f"{name}.json"))
+        return 0
+
+    if sub == "list":
+        if rest:
+            raise SecError("Usage: sec file list")
+        if files_dir.is_dir():
+            for p in sorted(files_dir.glob("*.json")):
+                print(p.stem)
+        return 0
+
+    if sub == "rm":
+        if len(rest) != 1:
+            raise SecError("Usage: sec file rm <name>")
+        name = validate_name(rest[0])
+        git_pull_if_ready(cfg)
+        target = files_dir / f"{name}.json"
+        if not target.is_file():
+            raise SecError(f"Secret file {name!r} not found")
+        target.unlink()
+        git_commit_and_sync(cfg, [f"files/{name}.json"], f"chore(file): remove {name}")
+        return 0
+
+    raise SecError(f"Unknown file subcommand: {sub}")
+
+
+def rekey_all(cfg: Config) -> list[str]:
+    targets = encrypted_repo_files(cfg.repo)
+    if targets:
+        ensure_age_key(cfg, create=False)
+        run_cmd(
+            ["sops", "--config", str(cfg.repo / ".sops.yaml"), "updatekeys", "-y", *(str(p) for p in targets)],
+            env=cfg.sops_env(),
+        )
+    return [p.relative_to(cfg.repo).as_posix() for p in targets]
+
+
+def cmd_recipient(cfg: Config, args: list[str]) -> int:
+    require_repo(cfg)
+    if not args:
+        raise SecError("Usage: sec recipient <list|add|rm|rekey> ...")
+    sub, rest = args[0], args[1:]
+    sops_path = cfg.repo / ".sops.yaml"
+
+    if sub == "list":
+        if rest:
+            raise SecError("Usage: sec recipient list")
+        for pub, label in parse_sops_recipients(sops_path.read_text(encoding="utf-8")):
+            print(f"{pub}\t{label}" if label else pub)
+        return 0
+
+    if sub == "add":
+        if not (1 <= len(rest) <= 2):
+            raise SecError("Usage: sec recipient add <age1...> [label]")
+        pub = validate_age_recipient(rest[0])
+        label = rest[1] if len(rest) == 2 else ""
+        git_pull_if_ready(cfg)
+        prev_bytes = sops_path.read_bytes()
+        recipients = parse_sops_recipients(prev_bytes.decode("utf-8"))
+        if all(r[0] != pub for r in recipients):
+            recipients.append((pub, label))
+        try:
+            atomic_write_bytes(sops_path, render_sops_yaml(recipients).encode("utf-8"), mode=0o644, dir_mode=0o755)
+            touched = rekey_all(cfg)
+        except Exception:
+            atomic_write_bytes(sops_path, prev_bytes, mode=0o644, dir_mode=0o755)
+            raise
+        git_commit_and_sync(cfg, [".sops.yaml", *touched], f"chore(recipients): add {label or pub[:14]}")
+        return 0
+
+    if sub == "rm":
+        if len(rest) != 1:
+            raise SecError("Usage: sec recipient rm <age1...>")
+        pub = validate_age_recipient(rest[0])
+        git_pull_if_ready(cfg)
+        prev_bytes = sops_path.read_bytes()
+        old_recipients = parse_sops_recipients(prev_bytes.decode("utf-8"))
+        recipients = [r for r in old_recipients if r[0] != pub]
+        if len(recipients) == len(old_recipients):
+            raise SecError(f"Age recipient {pub!r} not found in .sops.yaml")
+        if not recipients:
+            raise SecError("Cannot remove the last age recipient")
+        try:
+            atomic_write_bytes(sops_path, render_sops_yaml(recipients).encode("utf-8"), mode=0o644, dir_mode=0o755)
+            touched = rekey_all(cfg)
+        except Exception:
+            atomic_write_bytes(sops_path, prev_bytes, mode=0o644, dir_mode=0o755)
+            raise
+        git_commit_and_sync(cfg, [".sops.yaml", *touched], f"chore(recipients): remove {pub[:14]}")
+        return 0
+
+    if sub == "rekey":
+        if rest:
+            raise SecError("Usage: sec recipient rekey")
+        git_pull_if_ready(cfg)
+        touched = rekey_all(cfg)
+        if touched:
+            git_commit_and_sync(cfg, touched, "chore(recipients): rekey secrets")
+        return 0
+
+    raise SecError(f"Unknown recipient subcommand: {sub}")
+
+
+def cmd_verify(cfg: Config, args: list[str]) -> int:
+    if args:
+        raise SecError("Usage: sec verify")
+    require_repo(cfg)
+    staged_entries = run_cmd(["git", "-C", str(cfg.repo), "ls-files", "-s", "-z"]).split(b"\0")
+    for entry in staged_entries:
+        if not entry:
+            continue
+        meta, rel = entry.decode("utf-8").split("\t", 1)
+        mode = meta.split()[0]
+        if mode not in ("100644", "100755"):
+            raise SecError(f"{rel}: disallowed git mode {mode}")
+        full = cfg.repo / rel
+        if full.is_symlink() or not full.is_file():
+            raise SecError(f"{rel}: tracked file missing or symlinked in working tree")
+        verify_sops_encrypted(rel, full.read_bytes())
+    return 0
+
+
+USAGE = """Usage: sec <command> [args]
+
+Commands:
+  init [--label <host>] [--recipient <age1...>]   Initialize age key and secrets repo
+  sync                                            Pull and push secrets repo
+  verify                                          Verify all tracked files are encrypted
+
+  set <KEY> <VALUE>                               Save CLI secret and refresh ~/.config/.secrets
+  load [--offline]                                Sync and write ~/.config/.secrets (0600)
+  get <KEY>                                       Print CLI secret value
+  list                                            List CLI secret keys
+  rm <KEY>                                        Remove CLI secret and refresh ~/.config/.secrets
+
+  env <save|load|diff|get|keys|list|rm> ...       Manage project .env files
+  ssh-key <generate|save|load|public|private|list|rm> ...
+  ssh-config <save|load|load-all|cat|list|rm> ...
+  file <save|load|cat|list|rm> ...                Manage single-file secrets
+  recipient <list|add|rm|rekey> ...               Manage .sops.yaml age recipients
+"""
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = list(sys.argv[1:] if argv is None else argv)
+    if not args or args[0] in ("-h", "--help", "help"):
+        sys.stdout.write(USAGE)
+        return 0 if args else 1
+
+    cfg = Config()
+    cmd, rest = args[0], args[1:]
+    try:
+        if cmd == "init":
+            return cmd_init(cfg, rest)
+        if cmd == "sync":
+            if rest:
+                raise SecError("Usage: sec sync")
+            require_repo(cfg)
+            git_pull_if_ready(cfg)
+            if not cfg.no_sync and git_has_upstream(cfg.repo):
+                run_cmd(["git", "-C", str(cfg.repo), "push"])
+            return 0
+        if cmd == "verify":
+            return cmd_verify(cfg, rest)
+        if cmd in ("set", "load", "get", "list", "rm"):
+            return cmd_cli(cfg, cmd, rest)
+        if cmd == "env":
+            return cmd_env(cfg, rest)
+        if cmd == "ssh-key":
+            return cmd_ssh_key(cfg, rest)
+        if cmd == "ssh-config":
+            return cmd_ssh_config(cfg, rest)
+        if cmd == "file":
+            return cmd_file(cfg, rest)
+        if cmd == "recipient":
+            return cmd_recipient(cfg, rest)
+        raise SecError(f"Unknown command: {cmd}\n\n{USAGE}")
+    except SecError as exc:
+        print(f"Error: {exc}", file=sys.stderr)
+        return exc.exit_code
+
+
+if __name__ == "__main__":
+    sys.exit(main())

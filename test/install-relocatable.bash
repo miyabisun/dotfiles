@@ -100,6 +100,7 @@ managed_links="
 .codex/AGENTS.md agent/common/rules/GLOBAL.md
 .gemini/AGENTS.md agent/common/rules/GLOBAL.md
 .agents/skills agent/common/skills
+.local/bin/sec bin/sec
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
 .local/bin/review agent/common/bin/review
 .local/bin/agent-test agent/common/bin/agent-test
@@ -242,13 +243,13 @@ if grep -qF "$repo_copy/config/zsh/init.zsh" "$home1/.bashrc"; then
   exit 1
 fi
 
-# exports.sh は自己位置から bin/bw を解決する (bash / zsh 両方)。
+# exports.sh prepends ~/.local/bin (where sec and other helpers live) in both bash and zsh.
 bash_path="$(HOME="$home1" PATH="$run_path" \
   bash -c ". \"$repo_copy/config/bash/exports.sh\"; printf %s \"\$PATH\"")"
 case ":$bash_path:" in
-  *":$repo_copy/bin/bw:"*) ;;
+  *":$home1/.local/bin:"*) ;;
   *)
-    echo "exports.sh (bash) did not add the repo copy bin/bw to PATH" >&2
+    echo "exports.sh (bash) did not add ~/.local/bin to PATH" >&2
     exit 1
     ;;
 esac
@@ -256,9 +257,9 @@ if command -v zsh >/dev/null 2>&1; then
   zsh_path="$(HOME="$home1" PATH="$run_path" \
     zsh -c ". \"$repo_copy/config/bash/exports.sh\"; printf %s \"\$PATH\"")"
   case ":$zsh_path:" in
-    *":$repo_copy/bin/bw:"*) ;;
+    *":$home1/.local/bin:"*) ;;
     *)
-      echo "exports.sh (zsh) did not add the repo copy bin/bw to PATH" >&2
+      echo "exports.sh (zsh) did not add ~/.local/bin to PATH" >&2
       exit 1
       ;;
   esac

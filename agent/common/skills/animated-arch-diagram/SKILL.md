@@ -57,7 +57,7 @@ description: >-
 
 ## specの書き方
 
-`assets/spec.js` は、dotfilesの `bw-secret load` の流れを描いた見本である。上書きする前に書き方を読む。
+`assets/spec.js` は、dotfilesの `sec load` の流れを描いた見本である。上書きする前に書き方を読む。
 
 ```js
 window.SPECS = window.SPECS || {};

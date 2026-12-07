@@ -35,29 +35,10 @@ copy() {
   fi
 }
 
-# MFA TOTP: pick a pass entry under mfa/ with fzf, copy a fresh TOTP to clipboard.
-# The pass entry's first line is treated as the Base32 TOTP secret.
-mfa() {
-  command -v pass     > /dev/null 2>&1 || { echo "mfa: pass not found" >&2; return 1; }
-  command -v oathtool > /dev/null 2>&1 || { echo "mfa: oathtool not found" >&2; return 1; }
-  local store="${PASSWORD_STORE_DIR:-$HOME/.password-store}"
-  [[ -d "$store/mfa" ]] || { echo "mfa: $store/mfa not found" >&2; return 1; }
-  local entry
-  entry="$(find "$store/mfa" -type f -name '*.gpg' 2> /dev/null \
-    | sed -e "s|^$store/||" -e 's|\.gpg$||' \
-    | sort \
-    | fzf --reverse --prompt='mfa> ')" || return
-  [[ -z "$entry" ]] && return
-  local secret
-  secret="$(pass "$entry" | head -n1)" || return
-  [[ -z "$secret" ]] && { echo "mfa: empty secret for $entry" >&2; return 1; }
-  oathtool --totp --base32 "$secret" | copy && echo "mfa: copied TOTP for $entry"
-}
-
 # Codex CLI + Amazon Ergo-1.0 on Amazon Bedrock (profile: ~/.codex/ergo.config.toml).
 ergo() {
   if [[ -z "${AWS_BEARER_TOKEN_BEDROCK:-}" ]]; then
-    echo "ergo: AWS_BEARER_TOKEN_BEDROCK is not set (run: bw-secret save AWS_BEARER_TOKEN_BEDROCK <key>)" >&2
+    echo "ergo: AWS_BEARER_TOKEN_BEDROCK is not set (run: sec set AWS_BEARER_TOKEN_BEDROCK <key>)" >&2
     return 1
   fi
   codex -p ergo "$@"

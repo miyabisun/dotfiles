@@ -1,3 +1,3 @@
-# Resolve sourced sibling scripts (such as bin/bw/lib.sh) relative to SCRIPTDIR.
+# Resolve sourced sibling scripts relative to SCRIPTDIR.
 external-sources=true
 source-path=SCRIPTDIR

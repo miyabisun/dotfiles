@@ -96,54 +96,52 @@ cargo --version   # pinned inside the repository, stable elsewhere
 
 If a build fails with `can't find crate for std`, run `rustup toolchain uninstall <version>` and install it again.
 
-## Bitwarden commands
+## Secret management (sec)
 
-Commands in `bin/bw/` use `rbw` and `jq` to manage secrets and keys.
-Each command takes a subcommand. Run it without arguments to see usage.
+`sec` (`~/.local/bin/sec`, linked from [bin/sec](../bin/sec)) manages machine secrets, `.env` files, SSH keys, SSH host configs, and single-file tokens in a private Git repository encrypted with [SOPS](https://github.com/getsops/sops) and [age](https://github.com/FiloSottile/age).
 
-| Command | Bitwarden folder | Subcommands |
+Install `age` and `sops` with `bin/install-apps`:
+
+```bash
+bash bin/install-apps --run-step install_age
+bash bin/install-apps --run-step install_sops
+```
+
+By default, `sec` reads the machine identity at `~/.config/age/keys.txt` (`SOPS_AGE_KEY_FILE`) and the repository at `~/projects/household/secrets` (`SECRETS_REPO`).
+Run `sec --help` to see all subcommands.
+
+| Scope | Repository path | Subcommands |
 |---|---|---|
-| `bw-secret` | CLI | `save <name> <value>` / `load` / `list` / `remove <name>` |
-| `bw-ssh-key` | SSH Keys | `generate <name>` / `save <name> [filename]` / `load <name> [filename]` / `public <name>` / `private <name>` / `list` / `remove <name>` |
-| `bw-ssh-config` | SSH Config | `save [name]` / `load <name>` / `load-all` / `cat <name>` / `list` / `remove <name>` |
-| `bw-age` | Age Keys | `create [name]` / `save [name] [file]` / `identity [name]` / `recipient [name]` / `list` / `remove <name>` |
-| `bw-env` | Env Files | `save <name> [file]` / `load <name> [file]` / `diff <name> [file]` / `get <name> <var>` / `keys <name>` / `list` / `remove <name>` |
+| CLI environment (`~/.config/.secrets`) | `cli.env` | `set <KEY> <VALUE>` / `load [--offline]` / `get <KEY>` / `list` / `rm <KEY>` |
+| Project `.env` files | `env/<name>.env` | `env save <name> [file]` / `load [--offline] <name> [file]` / `diff [--values] <name> [file]` / `get <name> <KEY>` / `keys <name>` / `list` / `rm <name>` |
+| SSH key pairs | `ssh-keys/<name>.{json,pub}` | `ssh-key generate <name>` / `save <name> [filename]` / `load [--offline] <name> [filename]` / `public <name>` / `private <name>` / `list` / `rm <name>` |
+| SSH host configs (`~/.ssh/conf.d`) | `ssh-config/<name>.json` | `ssh-config save <name> [file]` / `load [--offline] <name>` / `load-all [--offline]` / `cat <name>` / `list` / `rm <name>` |
+| Single-file tokens | `files/<name>.json` | `file save <name> <path>` / `load [--offline] <name> <path>` / `cat <name>` / `list` / `rm <name>` |
+| Repository & recipients | `.sops.yaml` | `init [--label <host>]` / `sync` / `verify` / `recipient list` / `add <age1...> [label]` / `rm <age1...>` / `rekey` |
 
-- `bw-secret load` runs `rbw sync` first.
-  It then writes secrets to `~/.config/.secrets` as `export KEY="VALUE"` lines.
-  `save` and `remove` refresh the file automatically.
-- `bw-age create` generates a key with `age-keygen` and stores it in Bitwarden.
-  It does not write the key to disk. For a stored key named `personal`, use Bash or Zsh:
-
-  ```bash
-  age -d -i <(bw-age identity personal) file.age
-  ```
-
-- `bw-env` stores an entire `.env` file as one secure note.
-  It does not export variables into the shell.
-  `load` restores the file with mode `0600`; `get` prints a variable for scripting.
+- `sec init` creates `~/.config/age/keys.txt` (`0600`) when missing, writes `.sops.yaml`, and installs a local pre-commit hook that blocks unencrypted secret files.
+- `sec load` and the `load` / `load-all` subcommands pull the repository when an upstream branch is configured (pass `--offline` to skip fetching).
+- `sec env save` requires unindented `#` comments and single-line `KEY=value` lines compatible with SOPS dotenv; store multi-line blobs with `sec file save`.
+- `sec recipient add <age1...> [label]` adds a machine or recovery public key to `.sops.yaml` and runs `sops updatekeys` across every encrypted file.
 
 ### Check before restoring an environment file
 
-`bw-env diff <name> [file]` compares the local file with the stored copy.
-It is read-only. By default, output contains keys and counts without values.
+`sec env diff <name> [file]` compares a local `.env` file with the stored encrypted copy without modifying either side.
+By default, output contains key names and counts without secret values.
 
 | Marker | Meaning |
 |---|---|
-| `-` | Only in Bitwarden |
+| `-` | Only in the stored copy |
 | `+` | Only in the local file |
 | `~` | Present in both, with different values |
 | `#` | Summary counts |
 
 Exit status is `0` for a match, `1` for differences, and `2` for an error.
-Check the result before `bw-env load` overwrites a local file.
+Check the result before `sec env load` overwrites a local file.
 `--values` (`-v`) also prints secret values; use it only where that output is appropriate.
 
 Quoted multiline values and bare PEM blocks are compared as a whole.
-Repeated keys use their first occurrence, as in `bw-env get`.
+Repeated keys use their first occurrence, matching `sec env get`.
 Unparseable assignments such as `KEY = value` produce an error with the line number.
-Unquoted wrapped text is treated as separate assignments.
-Names resembling base64 fragments are counted but hidden from the default output.
-They may contain part of a secret value.
-Comparison is byte-for-byte: CRLF and LF endings produce differences.
+Names resembling unquoted wrapped base64 fragments are counted and hidden as `<withheld>` by default.
 

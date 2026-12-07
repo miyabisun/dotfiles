@@ -22,7 +22,7 @@ env -i HOME="$fake_home" PATH="/usr/bin:/bin" \
   zsh -f -c 'source "$1"' zsh "$abbr_zsh"
 defined_funcs="$(env -i HOME="$fake_home" PATH="/usr/bin:/bin" \
   zsh -f -c 'source "$1"; print -l ${(ko)functions}' zsh "$functions_zsh")"
-test "$defined_funcs" = "$(printf 'a\ncopy\nergo\nmfa')"
+test "$defined_funcs" = "$(printf 'a\ncopy\nergo')"
 
 # 2. copy(): uses wl-copy on Wayland, xclip on X11, and OSC 52 on headless SSH
 # (wrapping in DCS passthrough when inside tmux).
