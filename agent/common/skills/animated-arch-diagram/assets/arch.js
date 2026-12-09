@@ -169,7 +169,7 @@
     const tl = timeline(spec);
     const boxes = layout(spec);
     const index = new Map(spec.nodes.map((n, i) => [n.id, i]));
-    const colorOf = (id) => spec.nodes[index.get(id)]?.color ?? 'var(--accent)';
+    const colorOf = (id) => spec.nodes[index.get(id)]?.color ?? 'var(--primary)';
     svg.setAttribute('viewBox', `0 0 ${W} ${H}`);
     svg.replaceChildren();
     const scene = el('g', {}, svg);
@@ -197,9 +197,9 @@
       const b = boxes.get(n.id);
       const g = el('g', {}, nodeLayer);
       const pulse = el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 16, class: 'pulse' }, g);
-      pulse.style.stroke = n.color ?? 'var(--accent)';
+      pulse.style.stroke = n.color ?? 'var(--primary)';
       const card = el('rect', { x: b.x, y: b.y, width: b.w, height: b.h, rx: 16, class: 'card' }, g);
-      card.style.stroke = n.color ?? 'var(--accent)';
+      card.style.stroke = n.color ?? 'var(--primary)';
       const label = el('text', { x: b.cx, y: n.sub ? b.cy - 8 : b.cy + 16, 'font-size': 48, class: 'label' }, g);
       label.textContent = n.label;
       fit(label, b.w - 32);

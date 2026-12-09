@@ -10,10 +10,10 @@ window.SPECS.diagram = {
   // 並び順 = 登場順
   nodes: [
     { id: 'user', label: 'あなた / AI', sub: 'sec load', color: '#3b8fd9', col: 0, row: 0 },
-    { id: 'cli', label: 'sec', sub: 'bin/sec', color: '#d49a00', col: 1, row: 0 },
+    { id: 'cli', label: 'sec', sub: 'bin/sec', color: '#2a9467', col: 1, row: 0 },
     { id: 'sops', label: 'sops + age', sub: 'keys.txt', color: '#a066d3', col: 2, row: 0 },
     { id: 'repo', label: 'secrets repo', sub: 'cli.env (暗号化)', color: '#a066d3', col: 2, row: 1 },
-    { id: 'file', label: '.secrets', sub: '~/.config', color: '#d49a00', col: 1, row: 1 },
+    { id: 'file', label: '.secrets', sub: '~/.config', color: '#2a9467', col: 1, row: 1 },
     { id: 'shell', label: 'シェル', sub: 'bash / zsh', color: '#3b8fd9', col: 0, row: 1 },
   ],
 
