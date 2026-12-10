@@ -11,7 +11,7 @@ UI では利用者が読む量、入力・選択・確認の回数、目的達�
 ## 1. 参照する基準
 
 1. あれば `$KNOWLEDGE_REPO/projects/<repo>.md`、GPUI なら `rules/gpui-desktop.md`、PC キーボード中心の一覧 UI なら `rules/keyboard-ui.md` を読む。
-2. 製品 root の `DESIGN.md`（無い既存製品のみ `docs/DESIGN.md`）を読む。新規 UI や規則不足がある場合だけ共通原本 `miyabi-sunny-side/rust-svelte-template` の `DESIGN.md` を参照する。現在のユーザー要求は既存 `DESIGN.md` より優先する。
+2. 製品 root の `DESIGN.md`（無い既存製品のみ `docs/DESIGN.md`）を読む。新規 UI や規則不足がある場合だけ共通原本 `$KNOWLEDGE_REPO/rules/design-system.md` を参照する。現在のユーザー要求は既存 `DESIGN.md` より優先する。
 3. **製品 `DESIGN.md` へ書く境界**: 書くのは意匠の規則（雰囲気・密度・色・寸法・操作階層・境界戦略・部品・アンチパターン）だけとする。画面ごとのボタン文言・並び・API・取得間隔は書かず、非公開パスも残さない。
 
 ## 2. 実装前の画面構成契約（Design Contract）

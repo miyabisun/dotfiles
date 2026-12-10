@@ -68,7 +68,7 @@ agent/
   - [task-work](common/skills/task-work/SKILL.md) — 1 件ずつ新規サブエージェントへ worktree 実装を委譲し、**親が merge 前に一次情報（diff・テスト・UI 画像）を検品**してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る
   - [herdr-pane](common/skills/herdr-pane/SKILL.md) — 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定
 - **UI 設計・環境別実装と実測**:
-  - [design-context](common/skills/design-context/SKILL.md) — 共通デザイン原本（`miyabi-sunny-side/rust-svelte-template` の `DESIGN.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合
+  - [design-context](common/skills/design-context/SKILL.md) — 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合
   - [frontend-design](common/skills/frontend-design/SKILL.md) — Web UI 実装、3 層テスト（単体 / `happy-dom` / `chrome-headless-shell` 単一ブラウザ）、横溢れ等の数値実測
   - [desktop-ui](common/skills/desktop-ui/SKILL.md) — 純 Rust + GPUI デスクトップ UI 実装と、試験窓＋実レンダラー描画 PNG の二層実測
   - [android-ui](common/skills/android-ui/SKILL.md) — Kotlin Android UI・通知・外部起動の実装と emulator / 実機実測
