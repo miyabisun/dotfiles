@@ -1,7 +1,7 @@
 ---
 name: herdr-worker
 description: >-
-  agent-hubのherdrでworkerのagentを起動し、作業を渡して終わるまで見届ける。
+  devのherdrでworkerのagentを起動し、作業を渡して終わるまで見届ける。
   workerに開発させる、別の実行先のタスクを委譲する、task-workのタスク割り当てで使う。
 ---
 
@@ -13,11 +13,12 @@ herdr CLIの細部は `herdr --skill` に従う。
 
 | 実行先 | herdr | worker の cwd |
 | --- | --- | --- |
+| dev | ローカル | `~/projects/household/workers` |
 | agent-hub | ローカル | `~/projects/household/workers` |
 | homeserver | ローカル | `~/projects/household/workers` |
 
-依頼元とworkerはagent-hubに置く。本番のhomeserverにはagentを置かない。
-homeserver向けのタスクもagent-hubのworkerが `ssh homeserver` で本番に触って進める。
+依頼元とworkerはdevに置く。本番のhomeserverにはagentを置かない。
+homeserverやagent-hub向けのタスクもdevのworkerが `ssh homeserver` / `ssh agent-hub` で対象ホストに触って進める。
 homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡す。
 
 ## 起動して渡す
