@@ -10,7 +10,11 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import tomllib
+import urllib.error
+import urllib.parse
+import urllib.request
 
 SEMVER_RE = re.compile(r"^(\d+)\.(\d+)\.(\d+)$")
 MANIFEST_FILES = ("Cargo.toml", "package.json", "pyproject.toml")
@@ -506,6 +510,362 @@ def execute_bump(root: Path, level: str, check_cmd: str | None) -> dict:
     }
 
 
+def parse_remote_url(url: str) -> tuple[str, str, str]:
+    raw = url.strip()
+    if not raw:
+        raise BumpError("empty origin remote URL")
+    if "://" in raw:
+        parsed = urllib.parse.urlparse(raw)
+        if parsed.scheme not in ("https", "http", "ssh") or not parsed.hostname:
+            raise BumpError(f"unsupported remote URL: {raw}")
+        host = parsed.hostname.lower()
+        path = parsed.path
+    else:
+        scp = re.fullmatch(r"(?:[^@\s]+@)?([A-Za-z0-9._-]+):(.+)", raw)
+        if not scp:
+            raise BumpError(f"unsupported remote URL: {raw}")
+        host = scp.group(1).lower()
+        path = scp.group(2)
+
+    cleaned = path.strip("/")
+    if cleaned.endswith(".git"):
+        cleaned = cleaned[:-4]
+    parts = [p for p in cleaned.split("/") if p]
+    if len(parts) != 2:
+        raise BumpError(f"unsupported remote URL path (expected owner/repo): {raw}")
+    return host, parts[0], parts[1]
+
+
+def resolve_forge(remote_url: str, forge_base_url: str | None) -> dict[str, str]:
+    host, owner, repo = parse_remote_url(remote_url)
+    if host == "github.com":
+        return {
+            "forge": "github",
+            "host": "github.com",
+            "base_url": "https://github.com",
+            "owner": owner,
+            "repo": repo,
+        }
+
+    configured = (forge_base_url or "").strip()
+    if configured:
+        parsed = urllib.parse.urlparse(configured)
+        cfg_host = (parsed.hostname or "").lower()
+        is_loopback = cfg_host in ("127.0.0.1", "localhost", "::1")
+        if parsed.scheme != "https" and not (parsed.scheme == "http" and is_loopback):
+            raise BumpError(f"invalid FORGE_BASE_URL (must start with https://): {configured}")
+        if cfg_host == host:
+            return {
+                "forge": "forgejo",
+                "host": host,
+                "base_url": configured.rstrip("/"),
+                "owner": owner,
+                "repo": repo,
+            }
+
+    raise BumpError(
+        f"unsupported forge host '{host}': expected github.com or FORGE_BASE_URL host"
+    )
+
+
+def resolve_remote_tag_sha(root: Path, tag: str | None) -> tuple[str, str]:
+    if tag is None:
+        remote_tags = remote_semver_tags(root)
+        if not remote_tags:
+            raise BumpError("no semver release tags found on origin")
+        latest = max((t[1:] for t in remote_tags), key=lambda v: parse_semver(v) or (0, 0, 0))
+        resolved = f"v{latest}"
+        return resolved, remote_tags[resolved]
+
+    out = git(root, "ls-remote", "--tags", "origin", f"refs/tags/{tag}", f"refs/tags/{tag}^{{}}").stdout
+    direct_sha = None
+    peeled_sha = None
+    for line in out.splitlines():
+        if not line.strip():
+            continue
+        sha, ref = line.split(None, 1)
+        if ref == f"refs/tags/{tag}^{{}}":
+            peeled_sha = sha
+        elif ref == f"refs/tags/{tag}":
+            direct_sha = sha
+    sha = peeled_sha or direct_sha
+    if not sha:
+        raise BumpError(f"tag '{tag}' not found on origin")
+    return tag, sha
+
+
+def summarize_ci_status(runs: list[dict]) -> str:
+    if not runs:
+        return "no_ci"
+    statuses = [r["status"] for r in runs]
+    if any(s == "failure" for s in statuses):
+        return "failure"
+    if any(s == "in_progress" for s in statuses):
+        return "in_progress"
+    if any(s == "success" for s in statuses):
+        return "success"
+    return "no_ci"
+
+
+def _is_gh_auth_error(detail: str) -> bool:
+    lower = detail.lower()
+    return any(
+        needle in lower
+        for needle in (
+            "not logged into",
+            "authentication",
+            "bad credentials",
+            "http 401",
+            "http 403",
+            "gh_token",
+            "github_token",
+        )
+    )
+
+
+def _normalize_github_run_status(status: str, conclusion: str) -> str:
+    if status != "completed":
+        return "in_progress"
+    if conclusion == "success":
+        return "success"
+    if conclusion in ("skipped", "neutral"):
+        return "skipped"
+    return "failure"
+
+
+def verify_github_release(owner: str, repo: str, tag: str, commit_sha: str, limit: int) -> tuple[list[dict], dict | None]:
+    if shutil.which("gh") is None:
+        raise BumpError("gh CLI is required for github.com remotes")
+    repo_slug = f"{owner}/{repo}"
+    run_res = subprocess.run(
+        [
+            "gh",
+            "run",
+            "list",
+            "-R",
+            repo_slug,
+            "--limit",
+            str(limit),
+            "--json",
+            "databaseId,workflowName,status,conclusion,headBranch,headSha,event,url",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if run_res.returncode != 0:
+        detail = run_res.stderr.strip() or run_res.stdout.strip() or "gh run list failed"
+        if _is_gh_auth_error(detail):
+            raise BumpError(f"GitHub authentication failed: {detail}")
+        raise BumpError(f"gh run list failed for {repo_slug}: {detail}")
+
+    try:
+        raw_runs = json.loads(run_res.stdout or "[]")
+    except ValueError as err:
+        raise BumpError(f"invalid JSON from gh run list: {err}") from err
+
+    matched = [r for r in raw_runs if r.get("headBranch") == tag]
+    if not matched:
+        matched = [r for r in raw_runs if r.get("headSha") == commit_sha]
+    runs = [
+        {
+            "id": r.get("databaseId"),
+            "name": r.get("workflowName") or "",
+            "status": _normalize_github_run_status(
+                str(r.get("status") or ""),
+                str(r.get("conclusion") or ""),
+            ),
+            "url": r.get("url") or "",
+        }
+        for r in matched
+    ]
+
+    rel_res = subprocess.run(
+        [
+            "gh",
+            "release",
+            "view",
+            tag,
+            "-R",
+            repo_slug,
+            "--json",
+            "tagName,url,isDraft,isPrerelease,assets",
+        ],
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    release: dict | None = None
+    if rel_res.returncode == 0:
+        try:
+            rel_data = json.loads(rel_res.stdout)
+        except ValueError as err:
+            raise BumpError(f"invalid JSON from gh release view: {err}") from err
+        release = {
+            "tag": rel_data.get("tagName") or tag,
+            "url": rel_data.get("url") or "",
+            "draft": bool(rel_data.get("isDraft", False)),
+            "assets": [
+                {
+                    "name": a.get("name") or "",
+                    "size": a.get("size", 0),
+                    "url": a.get("url") or "",
+                }
+                for a in rel_data.get("assets", [])
+            ],
+        }
+    else:
+        detail = rel_res.stderr.strip() or rel_res.stdout.strip()
+        if _is_gh_auth_error(detail):
+            raise BumpError(f"GitHub authentication failed: {detail}")
+        if "release not found" not in detail.lower() and "404" not in detail:
+            raise BumpError(f"gh release view failed for {repo_slug}@{tag}: {detail}")
+    return runs, release
+
+
+def _forgejo_get_json(url: str, token: str | None, *, allow_404: bool = False) -> dict | None:
+    headers = {
+        "Accept": "application/json",
+        "User-Agent": "bump-tag",
+    }
+    if token:
+        headers["Authorization"] = f"token {token}"
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = resp.read().decode("utf-8")
+            return json.loads(body) if body.strip() else {}
+    except urllib.error.HTTPError as err:
+        if err.code in (401, 403):
+            raise BumpError(
+                f"Forgejo authentication failed (HTTP {err.code}) for {url}; check FORGEJO_TOKEN"
+            ) from err
+        if err.code == 404 and allow_404:
+            return None
+        if err.code == 404:
+            raise BumpError(f"Forgejo resource not found (HTTP 404): {url}") from err
+        raise BumpError(f"Forgejo API request failed (HTTP {err.code}): {url}") from err
+    except urllib.error.URLError as err:
+        raise BumpError(f"Forgejo connection failed for {url}: {err.reason}") from err
+    except ValueError as err:
+        raise BumpError(f"invalid JSON response from Forgejo ({url}): {err}") from err
+
+
+def _normalize_forgejo_run_status(status: str) -> str:
+    s = status.lower()
+    if s == "success":
+        return "success"
+    if s in ("waiting", "running", "blocked"):
+        return "in_progress"
+    if s == "skipped":
+        return "skipped"
+    return "failure"
+
+
+def verify_forgejo_release(
+    base_url: str,
+    owner: str,
+    repo: str,
+    tag: str,
+    commit_sha: str,
+    limit: int,
+    token: str | None,
+) -> tuple[list[dict], dict | None]:
+    q_owner = urllib.parse.quote(owner, safe="")
+    q_repo = urllib.parse.quote(repo, safe="")
+    q_tag = urllib.parse.quote(tag, safe="")
+
+    runs_url = f"{base_url}/api/v1/repos/{q_owner}/{q_repo}/actions/runs?limit={limit}"
+    runs_data = _forgejo_get_json(runs_url, token) or {}
+    raw_runs = runs_data.get("workflow_runs") or []
+    matched = [r for r in raw_runs if r.get("prettyref") in (tag, f"refs/tags/{tag}")]
+    if not matched:
+        matched = [r for r in raw_runs if r.get("commit_sha") == commit_sha]
+    runs = [
+        {
+            "id": r.get("id"),
+            "name": r.get("workflow_id") or r.get("title") or "",
+            "status": _normalize_forgejo_run_status(str(r.get("status") or "")),
+            "url": r.get("html_url") or "",
+        }
+        for r in matched
+    ]
+
+    rel_url = f"{base_url}/api/v1/repos/{q_owner}/{q_repo}/releases/tags/{q_tag}"
+    rel_data = _forgejo_get_json(rel_url, token, allow_404=True)
+    release: dict | None = None
+    if rel_data is not None:
+        release = {
+            "tag": rel_data.get("tag_name") or tag,
+            "url": rel_data.get("html_url") or "",
+            "draft": bool(rel_data.get("draft", False)),
+            "assets": [
+                {
+                    "name": a.get("name") or "",
+                    "size": a.get("size", 0),
+                    "url": a.get("browser_download_url") or "",
+                }
+                for a in rel_data.get("assets") or []
+            ],
+        }
+    return runs, release
+
+
+def verify_release(
+    root: Path,
+    tag: str | None,
+    limit: int,
+    wait: bool,
+    timeout: float,
+    interval: float,
+) -> dict:
+    remote_url = git(root, "remote", "get-url", "origin").stdout.strip()
+    forge_base_url = os.environ.get("FORGE_BASE_URL") or os.environ.get("FORGEJO_URL")
+    forge_info = resolve_forge(remote_url, forge_base_url)
+    resolved_tag, commit_sha = resolve_remote_tag_sha(root, tag)
+    token = os.environ.get("FORGE_TOKEN") or os.environ.get("FORGEJO_TOKEN")
+
+    deadline = time.monotonic() + timeout
+    while True:
+        if forge_info["forge"] == "github":
+            runs, release = verify_github_release(
+                forge_info["owner"], forge_info["repo"], resolved_tag, commit_sha, limit
+            )
+        else:
+            runs, release = verify_forgejo_release(
+                forge_info["base_url"],
+                forge_info["owner"],
+                forge_info["repo"],
+                resolved_tag,
+                commit_sha,
+                limit,
+                token,
+            )
+        ci_status = summarize_ci_status(runs)
+        report = {
+            "forge": forge_info["forge"],
+            "host": forge_info["host"],
+            "owner": forge_info["owner"],
+            "repo": forge_info["repo"],
+            "tag": resolved_tag,
+            "commit": commit_sha,
+            "ci_status": ci_status,
+            "runs": runs,
+            "release": release,
+        }
+        if not wait or ci_status != "in_progress":
+            break
+        if time.monotonic() >= deadline:
+            print(json.dumps(report, ensure_ascii=False))
+            raise BumpError(f"timed out waiting for release CI for {resolved_tag}")
+        time.sleep(min(interval, max(0.0, deadline - time.monotonic())))
+
+    if report["ci_status"] == "failure":
+        print(json.dumps(report, ensure_ascii=False))
+        raise BumpError(f"release CI failed for {resolved_tag}")
+    return report
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("-C", dest="cwd", type=Path, default=Path.cwd(), help="Repository path")
@@ -516,15 +876,59 @@ def main() -> int:
         help="Verification command to run after updating manifests (default: `cargo check` for Cargo repos)",
     )
     parser.add_argument(
+        "--tag",
+        dest="tag",
+        default=None,
+        help="Tag to inspect with `verify` (default: latest remote semver tag on origin)",
+    )
+    parser.add_argument(
+        "--limit",
+        dest="limit",
+        type=int,
+        default=5,
+        help="Maximum recent workflow runs to inspect with `verify` (default: 5)",
+    )
+    parser.add_argument(
+        "--wait",
+        dest="wait",
+        action="store_true",
+        help="Wait until in-progress CI runs finish in `verify`",
+    )
+    parser.add_argument(
+        "--timeout",
+        dest="timeout",
+        type=float,
+        default=300.0,
+        help="Maximum seconds to wait with `verify --wait` (default: 300)",
+    )
+    parser.add_argument(
+        "--interval",
+        dest="interval",
+        type=float,
+        default=5.0,
+        help="Polling interval in seconds for `verify --wait` (default: 5)",
+    )
+    parser.add_argument(
         "action",
-        choices=["status", "patch", "minor", "major", "first"],
-        help="`status` to inspect baseline/commits, or semver bump level to release",
+        choices=["status", "patch", "minor", "major", "first", "verify"],
+        help="`status` to inspect baseline/commits, `verify` to check release CI/assets, or semver bump level to release",
     )
     args = parser.parse_args()
     root_res = git(args.cwd, "rev-parse", "--show-toplevel")
     root = Path(root_res.stdout.strip())
     if args.action == "status":
         print(json.dumps(status_report(root), ensure_ascii=False))
+        return 0
+    if args.action == "verify":
+        report = verify_release(
+            root,
+            tag=args.tag,
+            limit=args.limit,
+            wait=args.wait,
+            timeout=args.timeout,
+            interval=args.interval,
+        )
+        print(json.dumps(report, ensure_ascii=False))
         return 0
     report = execute_bump(root, args.action, args.check_cmd)
     print(json.dumps(report, ensure_ascii=False))

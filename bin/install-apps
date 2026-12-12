@@ -30,9 +30,32 @@ run_remote_installer() {
   return "$status"
 }
 
-# Resolve, verify, and atomically install a single-binary GitHub Release tarball
-# (<name>-linux-x86_64.tar.gz / <name>-macos-aarch64.tar.gz + .sha256).
-install_github_release_binary() (
+resolve_forge_base_url() {
+  local base="${FORGE_BASE_URL:-https://github.com}"
+  base="${base%/}"
+  case "$base" in
+    https://*)
+      printf '%s\n' "$base"
+      ;;
+    *)
+      echo "==> Invalid FORGE_BASE_URL (must start with https://): $base" >&2
+      return 1
+      ;;
+  esac
+}
+
+forge_release_url() {
+  local repo="$1"
+  local base
+  local owner="${FORGE_OWNER:-miyabi-sunny-side}"
+  base="$(resolve_forge_base_url)" || return 1
+  printf '%s/%s/%s/releases/latest\n' "$base" "$owner" "$repo"
+}
+
+# Resolve, verify, and atomically install a single-binary Release tarball
+# (<name>-linux-x86_64.tar.gz / <name>-macos-aarch64.tar.gz + .sha256)
+# from GitHub Releases or a Forgejo instance.
+install_release_binary() (
   name="$1"
   latest_url="$2"
   installed_version="${3:-}"
@@ -47,9 +70,21 @@ install_github_release_binary() (
       ;;
   esac
 
+  curl_auth=()
+  case "$latest_url" in
+    https://github.com/*) ;;
+    *)
+      forge_token="${FORGE_TOKEN:-${FORGEJO_TOKEN:-}}"
+      if [ -n "$forge_token" ]; then
+        curl_auth=(-H "Authorization: token $forge_token")
+      fi
+      ;;
+  esac
+
   # Derive both tag and repository base from the final redirect target so
   # repository renames work transparently.
   effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
+    ${curl_auth[@]+"${curl_auth[@]}"} \
     -o /dev/null -w '%{url_effective}' "$latest_url")"
   repo_base="${effective_url%/releases/tag/*}"
   latest_version="${effective_url#*/releases/tag/}"
@@ -76,8 +111,10 @@ install_github_release_binary() (
   release_url="$repo_base/releases/download/${latest_version}"
 
   echo "==> Installing $name ${latest_version}..."
-  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$archive" -o "$tmpdir/$archive"
-  curl --proto '=https' --tlsv1.2 -fsSL "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
+  curl --proto '=https' --tlsv1.2 -fsSL ${curl_auth[@]+"${curl_auth[@]}"} \
+    "$release_url/$archive" -o "$tmpdir/$archive"
+  curl --proto '=https' --tlsv1.2 -fsSL ${curl_auth[@]+"${curl_auth[@]}"} \
+    "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
 
   read -r expected_hash checksum_name checksum_extra <"$tmpdir/$archive.sha256" || true
   checksum_name="${checksum_name#\*}"
@@ -233,6 +270,10 @@ install_agent_clis() {
 # ---------------------------------------------------------------------------
 install_mux() (
   target="$HOME/.local/bin/mux"
+  forge_base="$(resolve_forge_base_url)"
+  latest_url="$(forge_release_url mux-cli)"
+  installed_version=""
+
   if [ -e "$target" ] || [ -L "$target" ]; then
     if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
       echo "==> Refusing to replace unrecognized mux target: $target" >&2
@@ -243,15 +284,19 @@ install_mux() (
     if printf '%s\n' "$version_output" | grep -Eq '^mux [0-9]+\.[0-9]+\.[0-9]+$' \
       && printf '%s\n' "$help_output" \
         | grep -Eq '^  update[[:space:]]+Update mux from the latest GitHub Release$'; then
-      echo "==> Updating mux via mux update..."
-      "$target" update
-      return
+      if [ "$forge_base" = "https://github.com" ]; then
+        echo "==> Updating mux via mux update..."
+        "$target" update
+        return
+      fi
+      installed_version="${version_output#mux }"
+    else
+      echo "==> Refusing to replace unrecognized mux target: $target" >&2
+      return 1
     fi
-    echo "==> Refusing to replace unrecognized mux target: $target" >&2
-    return 1
   fi
 
-  install_github_release_binary mux "https://github.com/miyabi-sunny-side/mux-cli/releases/latest"
+  install_release_binary mux "$latest_url" "$installed_version"
 )
 
 # ---------------------------------------------------------------------------
@@ -261,6 +306,7 @@ install_pen() (
   target="$HOME/.local/bin/pen"
   recognition='pen — suspend and restore herdr workspaces'
   installed_version=""
+  latest_url="$(forge_release_url pen-cli)"
 
   if [ -e "$target" ] || [ -L "$target" ]; then
     if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
@@ -280,7 +326,7 @@ install_pen() (
     fi
   fi
 
-  install_github_release_binary pen "https://github.com/miyabi-sunny-side/pen-cli/releases/latest" "$installed_version"
+  install_release_binary pen "$latest_url" "$installed_version"
 )
 
 # ---------------------------------------------------------------------------

@@ -204,6 +204,80 @@ PEN
     printf '%s  %s\n' "$digest" "$archive_name" >"$output"
     exit 0
     ;;
+  https://forge.example.test/custom-owner/mux-cli/releases/latest)
+    test "$write_out" = '%{url_effective}'
+    test -n "$follow_redirects"
+    printf '%s%s' 'https://forge.example.test/custom-owner/mux-cli/releases/tag/' \
+      "${INSTALL_APPS_TEST_FORGE_MUX_TAG:-v0.2.0}"
+    exit 0
+    ;;
+  https://forge.example.test/custom-owner/mux-cli/releases/download/v*/mux-linux-x86_64.tar.gz|\
+  https://forge.example.test/custom-owner/mux-cli/releases/download/v*/mux-macos-aarch64.tar.gz)
+    archive_root="${output}.root"
+    mkdir -p "$archive_root"
+    cat >"$archive_root/mux" <<'MUX'
+#!/bin/sh
+case "${1:-}" in
+  --version) echo "mux ${INSTALL_APPS_TEST_FORGE_MUX_VERSION:-0.2.0}" ;;
+  --help)
+    printf '%s\n' \
+      'Select, validate, and launch tmux projects' \
+      '  update    Update mux from the latest GitHub Release'
+    ;;
+  update)
+    printf '%s\n' update >>"${INSTALL_APPS_TEST_MUX_LOG:-/dev/null}"
+    exit 99
+    ;;
+  *) exit 1 ;;
+esac
+MUX
+    chmod +x "$archive_root/mux"
+    printf '%s\n' license >"$archive_root/LICENSE"
+    tar -czf "$output" -C "$archive_root" mux LICENSE
+    rm -rf "$archive_root"
+    exit 0
+    ;;
+  https://forge.example.test/custom-owner/mux-cli/releases/download/v*/mux-linux-x86_64.tar.gz.sha256|\
+  https://forge.example.test/custom-owner/mux-cli/releases/download/v*/mux-macos-aarch64.tar.gz.sha256)
+    archive_path="${output%.sha256}"
+    archive_name="$(basename "$archive_path")"
+    digest="$(sha256sum "$archive_path" | awk '{ print $1 }')"
+    printf '%s  %s\n' "$digest" "$archive_name" >"$output"
+    exit 0
+    ;;
+  https://forge.example.test/custom-owner/pen-cli/releases/latest)
+    test "$write_out" = '%{url_effective}'
+    test -n "$follow_redirects"
+    printf '%s%s' 'https://forge.example.test/custom-owner/pen-cli/releases/tag/' \
+      "${INSTALL_APPS_TEST_FORGE_PEN_TAG:-v0.3.0}"
+    exit 0
+    ;;
+  https://forge.example.test/custom-owner/pen-cli/releases/download/v*/pen-linux-x86_64.tar.gz|\
+  https://forge.example.test/custom-owner/pen-cli/releases/download/v*/pen-macos-aarch64.tar.gz)
+    archive_root="${output}.root"
+    mkdir -p "$archive_root"
+    cat >"$archive_root/pen" <<'PEN'
+#!/bin/sh
+if [ "${1:-}" = "--version" ]; then
+  echo "pen ${INSTALL_APPS_TEST_FORGE_PEN_VERSION:-0.3.0}"
+  exit 0
+fi
+echo 'pen — suspend and restore herdr workspaces'
+PEN
+    chmod +x "$archive_root/pen"
+    printf '%s\n' license >"$archive_root/LICENSE"
+    tar -czf "$output" -C "$archive_root" pen LICENSE
+    rm -rf "$archive_root"
+    exit 0
+    ;;
+  https://forge.example.test/custom-owner/pen-cli/releases/download/v*/pen-linux-x86_64.tar.gz.sha256|\
+  https://forge.example.test/custom-owner/pen-cli/releases/download/v*/pen-macos-aarch64.tar.gz.sha256)
+    archive_path="${output%.sha256}"
+    archive_name="$(basename "$archive_path")"
+    digest="$(sha256sum "$archive_path" | awk '{ print $1 }')"
+    printf '%s  %s\n' "$digest" "$archive_name" >"$output"
+    exit 0
+    ;;
   *) exit 64 ;;
 esac
 
@@ -724,5 +798,76 @@ if env PATH="$cd4a_empty_bin" HOME="$fake_home" \
   exit 1
 fi
 grep -F "npm is required" "$test_root/cd4a-3.out" >/dev/null
+
+# Forge override (Forgejo Releases): FORGE_BASE_URL + FORGE_OWNER + FORGEJO_TOKEN
+forge_home="$test_root/forge-home"
+forge_tmp="$test_root/forge-tmp"
+prepare_mux_case "$forge_home" "$forge_tmp"
+PATH="$fake_bin:$forge_home/.local/bin:/usr/bin:/bin" \
+  HOME="$forge_home" \
+  FORGE_BASE_URL="https://forge.example.test/" \
+  FORGE_OWNER="custom-owner" \
+  FORGEJO_TOKEN="test-forge-token" \
+  INSTALL_APPS_TEST_LOG="$test_root/forge-curl.log" \
+  INSTALL_APPS_TEST_ARGS_LOG="$test_root/forge-curl-args.log" \
+  TMPDIR="$forge_tmp" \
+  bash "$repo_root/bin/install-apps" >"$test_root/forge-1.out"
+
+test "$("$forge_home/.local/bin/mux" --version)" = "mux 0.2.0"
+test "$("$forge_home/.local/bin/pen" --version)" = "pen 0.3.0"
+grep -Fx "https://forge.example.test/custom-owner/mux-cli/releases/latest" "$test_root/forge-curl.log" >/dev/null
+grep -Fx "https://forge.example.test/custom-owner/pen-cli/releases/latest" "$test_root/forge-curl.log" >/dev/null
+grep -Fx "Authorization: token test-forge-token" "$test_root/forge-curl-args.log" >/dev/null
+test -z "$(find "$forge_tmp" -mindepth 1 -print -quit)"
+
+# Second run on custom forge checks latest via forge URL instead of calling `mux update` (which exits 99 in stub).
+PATH="$fake_bin:$forge_home/.local/bin:/usr/bin:/bin" \
+  HOME="$forge_home" \
+  FORGE_BASE_URL="https://forge.example.test" \
+  FORGE_OWNER="custom-owner" \
+  FORGEJO_TOKEN="test-forge-token" \
+  INSTALL_APPS_TEST_LOG="$test_root/forge-curl-2.log" \
+  INSTALL_APPS_TEST_ARGS_LOG="$test_root/forge-curl-args-2.log" \
+  TMPDIR="$forge_tmp" \
+  bash "$repo_root/bin/install-apps" >"$test_root/forge-2.out"
+grep -F "mux v0.2.0 already installed" "$test_root/forge-2.out" >/dev/null
+grep -F "pen v0.3.0 already installed" "$test_root/forge-2.out" >/dev/null
+if grep -Fq '/releases/download/' "$test_root/forge-curl-2.log"; then
+  echo "custom forge second run must not re-download when already at latest" >&2
+  exit 1
+fi
+
+# Default GitHub path must NOT leak FORGEJO_TOKEN to github.com.
+gh_noleak_home="$test_root/gh-noleak-home"
+gh_noleak_tmp="$test_root/gh-noleak-tmp"
+prepare_mux_case "$gh_noleak_home" "$gh_noleak_tmp"
+PATH="$fake_bin:$gh_noleak_home/.local/bin:/usr/bin:/bin" \
+  HOME="$gh_noleak_home" \
+  FORGEJO_TOKEN="secret-do-not-leak" \
+  INSTALL_APPS_TEST_LOG="$test_root/gh-noleak-curl.log" \
+  INSTALL_APPS_TEST_ARGS_LOG="$test_root/gh-noleak-curl-args.log" \
+  TMPDIR="$gh_noleak_tmp" \
+  bash "$repo_root/bin/install-apps" >"$test_root/gh-noleak.out"
+if grep -Fq "secret-do-not-leak" "$test_root/gh-noleak-curl-args.log"; then
+  echo "FORGEJO_TOKEN must never be sent to github.com" >&2
+  exit 1
+fi
+
+# Invalid non-HTTPS FORGE_BASE_URL fails clearly without calling curl.
+bad_forge_home="$test_root/bad-forge-home"
+bad_forge_tmp="$test_root/bad-forge-tmp"
+prepare_mux_case "$bad_forge_home" "$bad_forge_tmp"
+if PATH="$fake_bin:$bad_forge_home/.local/bin:/usr/bin:/bin" \
+  HOME="$bad_forge_home" \
+  FORGE_BASE_URL="http://insecure.example.test" \
+  INSTALL_APPS_TEST_LOG="$test_root/bad-forge-curl.log" \
+  INSTALL_APPS_TEST_ARGS_LOG="$test_root/bad-forge-curl-args.log" \
+  TMPDIR="$bad_forge_tmp" \
+  bash "$repo_root/bin/install-apps" --run-step install_mux >"$test_root/bad-forge.out" 2>&1; then
+  echo "install-apps must reject non-https FORGE_BASE_URL" >&2
+  exit 1
+fi
+grep -F "Invalid FORGE_BASE_URL" "$test_root/bad-forge.out" >/dev/null
+test ! -e "$test_root/bad-forge-curl.log"
 
 echo "install-apps Linux/macOS agent CLI test: pass"

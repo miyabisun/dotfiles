@@ -1,10 +1,13 @@
 #!/usr/bin/env python3
 """Isolated tests for agent/common/bin/bump-tag."""
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
+import threading
 import unittest
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -274,6 +277,245 @@ class BumpTagTest(unittest.TestCase):
                 check=True,
             )
             self.assertEqual(json.loads(stop.stdout), {})
+
+    def make_git_remote_shim(self, tmp: Path, remote_url: str) -> Path:
+        real_git = shutil.which("git")
+        assert real_git is not None
+        shim_dir = tmp / "shim-bin"
+        shim_dir.mkdir(exist_ok=True)
+        shim = shim_dir / "git"
+        shim.write_text(
+            "#!/usr/bin/env bash\n"
+            f'if [[ "$*" == *"remote get-url origin"* ]]; then\n'
+            f'  printf "%s\\n" "{remote_url}"\n'
+            "  exit 0\n"
+            "fi\n"
+            f'exec "{real_git}" "$@"\n'
+        )
+        shim.chmod(0o755)
+        return shim_dir
+
+    def test_verify_github_success_no_ci_failure_and_auth_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = self.make_repo(tmp, branch="main")
+            self.bump(work, "first", check=True)
+            head_sha = run(["git", "rev-parse", "HEAD"], cwd=work).stdout.strip()
+
+            shim_dir = self.make_git_remote_shim(tmp, "git@github.com:octo/demo.git")
+            gh_stub = shim_dir / "gh"
+            gh_stub.write_text(
+                "#!/usr/bin/env python3\n"
+                "import json, os, sys\n"
+                "mode = os.environ.get('GH_STUB_MODE', 'success')\n"
+                "if mode == 'auth_error':\n"
+                "    print('error: not logged into any GitHub hosts', file=sys.stderr)\n"
+                "    sys.exit(1)\n"
+                "if sys.argv[1:3] == ['run', 'list']:\n"
+                "    if mode == 'no_ci':\n"
+                "        print('[]')\n"
+                "    elif mode == 'failure':\n"
+                "        print(json.dumps([{\n"
+                "            'databaseId': 202, 'workflowName': 'Release', 'status': 'completed',\n"
+                "            'conclusion': 'failure', 'headBranch': 'v0.1.0',\n"
+                f"            'headSha': '{head_sha}', 'event': 'push',\n"
+                "            'url': 'https://github.com/octo/demo/actions/runs/202'\n"
+                "        }]))\n"
+                "    else:\n"
+                "        print(json.dumps([{\n"
+                "            'databaseId': 101, 'workflowName': 'Release', 'status': 'completed',\n"
+                "            'conclusion': 'success', 'headBranch': 'v0.1.0',\n"
+                f"            'headSha': '{head_sha}', 'event': 'push',\n"
+                "            'url': 'https://github.com/octo/demo/actions/runs/101'\n"
+                "        }]))\n"
+                "    sys.exit(0)\n"
+                "if sys.argv[1:3] == ['release', 'view']:\n"
+                "    if mode == 'no_ci':\n"
+                "        print('release not found', file=sys.stderr)\n"
+                "        sys.exit(1)\n"
+                "    print(json.dumps({\n"
+                "        'tagName': 'v0.1.0',\n"
+                "        'url': 'https://github.com/octo/demo/releases/tag/v0.1.0',\n"
+                "        'isDraft': False, 'isPrerelease': False,\n"
+                "        'assets': [{'name': 'demo-linux-x86_64.tar.gz', 'size': 42, 'url': 'https://github.com/octo/demo/releases/download/v0.1.0/demo-linux-x86_64.tar.gz'}]\n"
+                "    }))\n"
+                "    sys.exit(0)\n"
+                "sys.exit(2)\n"
+            )
+            gh_stub.chmod(0o755)
+            base_env = {"PATH": f"{shim_dir}:{os.environ.get('PATH', '')}"}
+
+            # 1) Success
+            ok = self.bump(work, "verify", "--tag", "v0.1.0", env={**base_env, "GH_STUB_MODE": "success"}, check=True)
+            data = json.loads(ok.stdout)
+            self.assertEqual(data["forge"], "github")
+            self.assertEqual(data["owner"], "octo")
+            self.assertEqual(data["repo"], "demo")
+            self.assertEqual(data["ci_status"], "success")
+            self.assertEqual(data["release"]["assets"][0]["name"], "demo-linux-x86_64.tar.gz")
+
+            # 2) No CI runs & no release is not an error
+            no_ci = self.bump(work, "verify", env={**base_env, "GH_STUB_MODE": "no_ci"}, check=True)
+            no_ci_data = json.loads(no_ci.stdout)
+            self.assertEqual(no_ci_data["ci_status"], "no_ci")
+            self.assertIsNone(no_ci_data["release"])
+
+            # 3) CI failure exits non-zero
+            fail = self.bump(work, "verify", "--tag", "v0.1.0", env={**base_env, "GH_STUB_MODE": "failure"})
+            self.assertNotEqual(fail.returncode, 0)
+            self.assertIn("failed", fail.stderr.lower())
+
+            # 4) Auth error exits non-zero with clear message
+            auth = self.bump(work, "verify", "--tag", "v0.1.0", env={**base_env, "GH_STUB_MODE": "auth_error"})
+            self.assertNotEqual(auth.returncode, 0)
+            self.assertIn("authentication", auth.stderr.lower())
+
+            # 5) Nonexistent tag exits non-zero
+            missing = self.bump(work, "verify", "--tag", "v9.9.9", env={**base_env, "GH_STUB_MODE": "success"})
+            self.assertNotEqual(missing.returncode, 0)
+            self.assertIn("v9.9.9", missing.stderr)
+
+    def test_verify_forgejo_api_wait_failure_and_auth_error(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = self.make_repo(tmp, branch="main")
+            self.bump(work, "first", check=True)
+            head_sha = run(["git", "rev-parse", "HEAD"], cwd=work).stdout.strip()
+
+            state = {"mode": "success", "polls": 0, "auth_headers": []}
+
+            class Handler(BaseHTTPRequestHandler):
+                def log_message(self, fmt, *args):
+                    pass
+
+                def do_GET(self):
+                    auth = self.headers.get("Authorization")
+                    state["auth_headers"].append(auth)
+                    if state["mode"] == "auth_error" or auth != "token secret-forgejo-tok":
+                        self.send_response(401)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(b'{"message":"token is required"}')
+                        return
+                    if self.path.startswith("/api/v1/repos/alice/app/actions/runs"):
+                        state["polls"] += 1
+                        if state["mode"] == "wait_then_success" and state["polls"] == 1:
+                            status = "running"
+                        elif state["mode"] == "failure":
+                            status = "failure"
+                        else:
+                            status = "success"
+                        body = json.dumps({
+                            "total_count": 1,
+                            "workflow_runs": [{
+                                "id": 77,
+                                "title": "release",
+                                "workflow_id": "release.yml",
+                                "status": status,
+                                "prettyref": "v0.1.0",
+                                "commit_sha": head_sha,
+                                "html_url": f"http://127.0.0.1:{port}/alice/app/actions/runs/77",
+                            }],
+                        }).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    if self.path == "/api/v1/repos/alice/app/releases/tags/v0.1.0":
+                        body = json.dumps({
+                            "tag_name": "v0.1.0",
+                            "html_url": f"http://127.0.0.1:{port}/alice/app/releases/tag/v0.1.0",
+                            "draft": False,
+                            "prerelease": False,
+                            "assets": [{
+                                "name": "app-linux-x86_64.tar.gz",
+                                "size": 128,
+                                "browser_download_url": f"http://127.0.0.1:{port}/alice/app/releases/download/v0.1.0/app-linux-x86_64.tar.gz",
+                            }],
+                        }).encode()
+                        self.send_response(200)
+                        self.send_header("Content-Type", "application/json")
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    self.send_response(404)
+                    self.end_headers()
+
+            server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+            port = server.server_address[1]
+            thread = threading.Thread(target=server.serve_forever, daemon=True)
+            thread.start()
+            try:
+                shim_dir = self.make_git_remote_shim(tmp, f"ssh://git@127.0.0.1:2222/alice/app.git")
+                env = {
+                    "PATH": f"{shim_dir}:{os.environ.get('PATH', '')}",
+                    "FORGE_BASE_URL": f"http://127.0.0.1:{port}",
+                    "FORGEJO_TOKEN": "secret-forgejo-tok",
+                }
+
+                # 1) --wait transitions running -> success
+                state["mode"] = "wait_then_success"
+                state["polls"] = 0
+                ok = self.bump(work, "verify", "--tag", "v0.1.0", "--wait", "--interval", "0.05", env=env, check=True)
+                data = json.loads(ok.stdout)
+                self.assertEqual(data["forge"], "forgejo")
+                self.assertEqual(data["ci_status"], "success")
+                self.assertEqual(data["release"]["assets"][0]["name"], "app-linux-x86_64.tar.gz")
+                self.assertGreaterEqual(state["polls"], 2)
+                self.assertIn("token secret-forgejo-tok", state["auth_headers"])
+
+                # 2) CI failure -> non-zero
+                state["mode"] = "failure"
+                fail = self.bump(work, "verify", "--tag", "v0.1.0", env=env)
+                self.assertNotEqual(fail.returncode, 0)
+                self.assertIn("failed", fail.stderr.lower())
+
+                # 3) Auth failure (HTTP 401) -> non-zero with clear message
+                state["mode"] = "auth_error"
+                auth = self.bump(work, "verify", "--tag", "v0.1.0", env=env)
+                self.assertNotEqual(auth.returncode, 0)
+                self.assertIn("authentication", auth.stderr.lower())
+
+                # 4) Nonexistent tag -> non-zero
+                state["mode"] = "success"
+                missing = self.bump(work, "verify", "--tag", "v9.9.9", env=env)
+                self.assertNotEqual(missing.returncode, 0)
+                self.assertIn("v9.9.9", missing.stderr)
+            finally:
+                server.shutdown()
+                server.server_close()
+
+    def test_verify_rejects_unsupported_hosts_and_local_remotes(self):
+        with tempfile.TemporaryDirectory() as tmpdir:
+            tmp = Path(tmpdir)
+            _, work = self.make_repo(tmp, branch="main")
+            self.bump(work, "first", check=True)
+
+            # Local path remote (no shim)
+            local_res = self.bump(work, "verify", "--tag", "v0.1.0")
+            self.assertNotEqual(local_res.returncode, 0)
+            self.assertIn("unsupported", local_res.stderr.lower())
+
+            # Unknown host without FORGE_BASE_URL
+            shim_gitlab = self.make_git_remote_shim(tmp, "https://gitlab.com/alice/app.git")
+            env_unset = {
+                "PATH": f"{shim_gitlab}:{os.environ.get('PATH', '')}",
+                "FORGE_BASE_URL": "",
+                "FORGEJO_URL": "",
+            }
+            gl_res = self.bump(work, "verify", "--tag", "v0.1.0", env=env_unset)
+            self.assertNotEqual(gl_res.returncode, 0)
+            self.assertIn("unsupported", gl_res.stderr.lower())
+
+            # Mismatched FORGE_BASE_URL host
+            env_mismatch = {
+                "PATH": f"{shim_gitlab}:{os.environ.get('PATH', '')}",
+                "FORGE_BASE_URL": "https://forge.example.test",
+            }
+            mm_res = self.bump(work, "verify", "--tag", "v0.1.0", env=env_mismatch)
+            self.assertNotEqual(mm_res.returncode, 0)
+            self.assertIn("unsupported", mm_res.stderr.lower())
 
 
 if __name__ == "__main__":

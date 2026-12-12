@@ -35,8 +35,11 @@ description: >-
 
 ## 3. Release CI と公開成果物を確認する
 
-push 後に tag 契機の workflow を確認し、**起動だけでなく完了と公開成果物（GitHub Release asset / GHCR image 等）まで**確かめて報告する（tag workflow が無い repo は `no CI` と報告する）。
+push 後に tag 契機の workflow を確認し、**起動だけでなく完了と公開成果物（Release asset / コンテナイメージ等）まで**確かめて報告する（tag workflow が無い repo は `no CI` と報告する）。
 
 ```bash
-gh run list -R <owner>/<repo> --limit 3
+~/.local/bin/bump-tag -C <repo> verify --tag <tag> --wait
 ```
+
+- `origin` のホストを自動判定し、`github.com` は `gh`、`FORGE_BASE_URL` と一致するホストは Forgejo API（認証は `FORGE_TOKEN` / `FORGEJO_TOKEN`）で CI 実行状態と Release asset を JSON で返す。
+- 未存在タグ・認証失敗・未対応ホスト・CI 失敗時は明確なエラーメッセージで非ゼロ終了する。
