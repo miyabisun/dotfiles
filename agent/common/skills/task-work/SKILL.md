@@ -2,7 +2,7 @@
 name: task-work
 description: >-
   task-server の ready タスクを完走する。「〇〇のタスクを全て片付けて」「タスクを全てこなして」「task-server のタスクを消化して」など、
-  対象プロジェクトまたは全体のタスクを一括処理するときに使う。親は配車と merge 前の一次情報検品に専念し、実装は 1 件ずつ新規サブエージェントへ委譲する。単発の開発依頼には使わない。
+  対象プロジェクトまたは全体のタスクを一括処理するときに使う。親はタスクの振り分けと merge 前の一次情報検品に専念し、実装は 1 件ずつ新規サブエージェントへ委譲する。単発の開発依頼には使わない。
 ---
 
 # task-work
@@ -18,7 +18,7 @@ task-server（MCP: `task_list` / `task_get` / `task_search` / `task_create` / `t
    - 発言に `project` / `tag` があればそれを使う（未命名 pane なら [herdr-pane](../herdr-pane/SKILL.md) で命名しておくと次回から省略できる）。
    - 省略時はいきなり全プロジェクトへ広げず、① [herdr-pane](../herdr-pane/SKILL.md) の現在名 → ② 直前の会話文脈 → ③ 現在の `cwd` の順に `task_list(ready_only=true)` の `project` / `tag` と照合する。一意に絞れなければ番号付き候補を返して選んでもらう（「全プロジェクト」「全体」と明示されたときだけ全体対象にする）。
    - `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）と人手作業は対象外として残件にする。
-2. **配車（1 件ずつ新規サブエージェント）**:
+2. **タスクの割り当て（1 件ずつ新規サブエージェント）**:
    - 同一 repo のタスクを優先度順に並べ、毎回**新規のサブエージェント**（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）を起動して次の依頼を渡す（密接不可分な極小タスクのみ 1 人へまとめてよい）。
    - 渡す指示: `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
 3. **Merge 前の一次情報検品（Pre-Merge Gate）**:

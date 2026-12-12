@@ -2,7 +2,7 @@
 name: herdr-worker
 description: >-
   agent-hubのherdrでworkerのagentを起動し、作業を渡して終わるまで見届ける。
-  workerに開発させる、別の実行先のタスクを委譲する、task-workの配車で使う。
+  workerに開発させる、別の実行先のタスクを委譲する、task-workのタスク割り当てで使う。
 ---
 
 # herdr-worker
