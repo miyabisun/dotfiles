@@ -1,7 +1,7 @@
 ---
 name: video-desk-queue
 description: >-
-  agent-hubのvideo-desk（:5018）の動画・静止画生成の待機列を停止・再開・確認する。
+  studioのvideo-desk（:5018）の動画・静止画生成の待機列を停止・再開・確認する。
   userから「video-deskを止めて」「動画生成を一時停止して」「video-deskを再開して」「待機列は？」と
   号令されたとき、またはモデル更新・設定変更・ComfyUIの直接検証・メンテナンスなどの前後に
   agent自身の判断で待機列を一時停止・再開するときに使う。
@@ -63,7 +63,7 @@ curl -fsS -X PUT http://127.0.0.1:5018/api/hold \
 
 ## 接続・HTTP フォールバック
 
-MCP 未登録時は `http://127.0.0.1:5018/mcp`（別マシンからは `http://<agent-hub>:5018/mcp`）を [agent/README.md](../../../README.md#マシン固有の-http-mcp-登録) に従って登録する。MCP が使えない場所では同じ操作を HTTP で行う。
+MCP 未登録時は `http://127.0.0.1:5018/mcp`（別マシンからは `http://<studio>:5018/mcp`）を [agent/README.md](../../../README.md#マシン固有の-http-mcp-登録) に従って登録する。MCP が使えない場所では同じ操作を HTTP で行う。
 
 ```sh
 curl -fsS 'http://127.0.0.1:5018/api/hold'

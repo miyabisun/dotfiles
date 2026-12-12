@@ -122,7 +122,7 @@ class SecPureUnitTest(unittest.TestCase):
             self.assertEqual(out, "abc|it's $HOME `uname` \"quoted\" \\slash")
 
     def test_sops_yaml_round_trip(self):
-        r1 = ("age1" + ("q" * 58), "agent-hub")
+        r1 = ("age1" + ("q" * 58), "studio")
         r2 = ("age1" + ("p" * 58), "homeserver")
         yaml_text = self.sec.render_sops_yaml([r1, r2])
         self.assertEqual(self.sec.parse_sops_recipients(yaml_text), [r1, r2])

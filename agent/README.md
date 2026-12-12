@@ -50,7 +50,7 @@ agent/
 
 | サービス | 同居マシン | 別マシン（LAN / Tailscale） | 対応スキル |
 |---|---|---|---|
-| `video-desk` | `http://127.0.0.1:5018/mcp` | `http://<agent-hub>:5018/mcp` | [video-desk-queue](common/skills/video-desk-queue/SKILL.md) |
+| `video-desk` | `http://127.0.0.1:5018/mcp` | `http://<studio>:5018/mcp` | [video-desk-queue](common/skills/video-desk-queue/SKILL.md) |
 | `label-server` | `http://127.0.0.1:5006/mcp` | `http://<homeserver>:5006/mcp` | [label-print](common/skills/label-print/SKILL.md) |
 | `todo-list` | `http://127.0.0.1:5009/mcp` | `http://<homeserver>:5009/mcp` | [todo](common/skills/todo/SKILL.md) |
 | `orca-server` | `http://127.0.0.1:3000/mcp` | `http://<homeserver>:<port>/mcp` | [orca-plate](common/skills/orca-plate/SKILL.md), [orca-material](common/skills/orca-material/SKILL.md) |
@@ -84,7 +84,7 @@ agent/
 
 - **完了通知**: `~/.local/bin/emit-turn-end.sh` が同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。
 - **agent-talk**: ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon（配備は `miyabisun/home-server` の `systemd/agent-talk/`）。受信側の扱いは [agent-talk](common/skills/agent-talk/SKILL.md)。
-- **GPU と成果物**: `agent-hub` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。
+- **GPU と成果物**: `studio` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。
 
 ## テスト確認（`agent-test`）
 

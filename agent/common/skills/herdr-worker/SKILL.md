@@ -14,11 +14,11 @@ herdr CLIの細部は `herdr --skill` に従う。
 | 実行先 | herdr | worker の cwd |
 | --- | --- | --- |
 | dev | ローカル | `~/projects/household/workers` |
-| agent-hub | ローカル | `~/projects/household/workers` |
+| studio | ローカル | `~/projects/household/workers` |
 | homeserver | ローカル | `~/projects/household/workers` |
 
 依頼元とworkerはdevに置く。本番のhomeserverにはagentを置かない。
-homeserverやagent-hub向けのタスクもdevのworkerが `ssh homeserver` / `ssh agent-hub` で対象ホストに触って進める。
+homeserverやstudio向けのタスクもdevのworkerが `ssh homeserver` / `ssh studio` で対象ホストに触って進める。
 homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡す。
 
 ## 起動して渡す

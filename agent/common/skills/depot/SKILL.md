@@ -1,7 +1,7 @@
 ---
 name: depot
 description: >-
-  userに見せる動画・画像（頼まれて作った成果物）を、agent-hubのdepot-serverへ入れてURLを渡す。
+  userに見せる動画・画像（頼まれて作った成果物）を、studioのdepot-serverへ入れてURLを渡す。
   検査・試し・見比べの物は入れずに一時領域で見て、置くだけでdepotに出るdirectoryに残した試しは消す。
   動画・画像を作ってuserに見せるとき、検査で画面の画像を撮るとき、ComfyUIなどで試しに書き出したとき、
   depotの物を消すか迷ったときに使う。
@@ -9,7 +9,7 @@ description: >-
 
 # depot
 
-`depot-server`（`http://agent-hub:5015`）は、完成した動画・画像を LAN 内の端末へ配る置き場である。利用者が見て使う成果物だけを置き、検査・試作置き場にはしない。画面と HTTP API の仕様は `miyabi-sunny-side/depot-server` の README、監視ディレクトリの配備は `home-server` の `systemd/README.md` が持つ。
+`depot-server`（`http://studio:5015`）は、完成した動画・画像を LAN 内の端末へ配る置き場である。利用者が見て使う成果物だけを置き、検査・試作置き場にはしない。画面と HTTP API の仕様は `miyabi-sunny-side/depot-server` の README、監視ディレクトリの配備は `home-server` の `systemd/README.md` が持つ。
 
 ## 入れる物・入れない物
 
@@ -27,6 +27,6 @@ depot がそのまま一覧に出す監視ディレクトリ（ComfyUI の `outp
 
 ## 入れ方と公開境界
 
-- 接続先は `http://agent-hub:5015`（稼働確認は `GET /api/health`）。応答の `page` / `url` はリクエスト時のホスト名で返るため、`agent-hub` 名で送信する。
-- 生成元（`source`）は出力したツール名にし、監視ディレクトリ配下のファイルは二重登録せず `http://agent-hub:5015/view/<source>/<相対path>` を案内する。
+- 接続先は `http://studio:5015`（稼働確認は `GET /api/health`）。応答の `page` / `url` はリクエスト時のホスト名で返るため、`studio` 名で送信する。
+- 生成元（`source`）は出力したツール名にし、監視ディレクトリ配下のファイルは二重登録せず `http://studio:5015/view/<source>/<相対path>` を案内する。
 - 再配布禁止の素材が含まれる場合があるため、生成した動画・画像を git リポジトリや外部サービスへアップロードしない。
