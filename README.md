@@ -43,10 +43,10 @@ Keep the checkout in place while using its linked settings.
 | Local commands | Helpers are installed under `~/.local/bin`; see below |
 | Checkout sync | With `~/.config/sync-checkouts.list`, a user timer fast-forwards the listed checkouts; see [Checkout sync](docs/utilities.md#checkout-sync) |
 
-Codex's `config.toml` and the Antigravity CLI's `mcp_config.json` are local copies.
-They are seeded from `agent/` only when absent (an empty `mcp_config.json` counts as absent).
-A legacy link to the matching template is converted to a copy with its contents preserved.
-Existing local settings are kept. Retired MCP entries (`agent-talk`, `gpu-switch`) and retired role tables are removed.
+Codex's `config.toml` is a local copy seeded from `agent/codex/config.toml` only when absent.
+A legacy link to the template is converted to a copy with its contents preserved.
+Existing local settings (including MCP servers) are kept; retired role tables are removed.
+MCP server definitions are managed outside this public repository (in private `home-mcp`).
 Use the [config-merge skill](agent/common/skills/config-merge/SKILL.md) to sync later template changes.
 
 Codex and the Antigravity CLI (`agy`) read the shared rules through `~/.codex/AGENTS.md` and `~/.gemini/AGENTS.md`; see [agent configuration](agent/README.md).

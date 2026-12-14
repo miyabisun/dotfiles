@@ -12,8 +12,6 @@ agent/
 │   ├── hooks/ + hooks.json
 │   ├── config.toml
 │   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
-└── antigravity/     # Antigravity CLI (agy) only
-    └── mcp_config.json  # portable template → seed ~/.gemini/config/mcp_config.json
 ```
 
 `bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）。
@@ -31,9 +29,8 @@ agent/
 | home 側 | 初期コピー元 |
 |---|---|
 | `~/.codex/config.toml` | `agent/codex/config.toml` |
-| `~/.gemini/config/mcp_config.json` | `agent/antigravity/mcp_config.json` |
 
-未作成の設定（agy 初回起動で作られる空の `mcp_config.json` を含む）を seed し、旧 symlink は内容を保ってコピーへ変換する。既存の通常ファイルは保持したまま、廃止済みの MCP エントリ（`agent-talk`・`gpu-switch`）や旧 UI ロール定義だけを除去する。テンプレートの後続変更は [config-merge](common/skills/config-merge/SKILL.md) で同期する。
+未作成の設定を seed し、旧 symlink は内容を保ってコピーへ変換する。既存の通常ファイル（MCP サーバー設定を含む）は保持したまま、旧 UI ロール定義だけを除去する。テンプレートの後続変更は [config-merge](common/skills/config-merge/SKILL.md) で同期する。
 
 ## 共有規約・記憶・MCP・レビュー
 
@@ -41,19 +38,9 @@ agent/
 - **共有メモリ**: 全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。
 - **委譲とレビュー**: 別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy）を使う。
 
-### マシン固有の HTTP MCP 登録
+### MCP サーバーの管理
 
-共有テンプレートには接続先不要の `obscura`（と Codex 用の `openaiDeveloperDocs`）だけを入れ、LAN / localhost の Streamable HTTP MCP は利用マシンごとに登録する（ホスト名・私設 IP・資格情報を `dotfiles` へ取り込まない）。
-
-- **Codex（`~/.codex/config.toml`）**: `codex mcp add` は既存サーバーの `required = false` を落とすため使わず、`[mcp_servers.<name>]` と `url = "<MCP URL>"` を手動で追記し、`codex --strict-config --version` で検証する。
-- **Antigravity CLI（`~/.gemini/config/mcp_config.json`）**: `agy mcp add <name> "<MCP URL>"` で追加し、`agy mcp list` で確認する。
-
-| サービス | 同居マシン | 別マシン（LAN / Tailscale） | 対応スキル |
-|---|---|---|---|
-| `video-desk` | `http://127.0.0.1:5018/mcp` | `http://<studio>:5018/mcp` | [video-desk-queue](common/skills/video-desk-queue/SKILL.md) |
-| `label-server` | `http://127.0.0.1:5006/mcp` | `http://<homeserver>:5006/mcp` | [label-print](common/skills/label-print/SKILL.md) |
-| `todo-list` | `http://127.0.0.1:5009/mcp` | `http://<homeserver>:5009/mcp` | [todo](common/skills/todo/SKILL.md) |
-| `orca-server` | `http://127.0.0.1:3000/mcp` | `http://<homeserver>:<port>/mcp` | [orca-plate](common/skills/orca-plate/SKILL.md), [orca-material](common/skills/orca-material/SKILL.md) |
+MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config.json`・`~/.codex/config.toml`）への同期は、公開リポジトリである `dotfiles` には置かず、非公開の `home-mcp` リポジトリ（`git.sis.jp`）側で管理する。
 
 ## 開発スキル構成と品質フロー
 

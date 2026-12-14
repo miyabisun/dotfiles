@@ -95,8 +95,8 @@ if [ -L "$HOME/.codex/agents" ] && [ "$(readlink "$HOME/.codex/agents")" = "$(pw
 fi
 agent/common/bin/install-agent-runtime || exit 1
 
-# Strip retired MCP and role tables from existing machine-local TOML configs
-# while keeping unrelated tables byte-for-byte intact.
+# Strip retired role tables from existing machine-local TOML configs
+# while keeping unrelated tables (including user-managed MCP servers) intact.
 remove_retired_tables() {
   local cfg="$1" cfg_tmp
   [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
@@ -104,7 +104,7 @@ remove_retired_tables() {
   cp -p "$cfg" "$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
   awk '
     /^[[:space:]]*(\[\[[^]]+\]\]|\[[^][]+\])[[:space:]]*(#.*)?$/ {
-      skip = ($0 ~ /^[[:space:]]*\[(mcp_servers\.['\''"]?(agent_talk|agent-talk|gpu_switch|gpu-switch)['\''"]?(\.[^]]+)?|agents\.['\''"]?(designer|ui_checker)['\''"]?(\.[^]]+)?)\][[:space:]]*(#.*)?$/)
+      skip = ($0 ~ /^[[:space:]]*\[agents\.['\''"]?(designer|ui_checker)['\''"]?(\.[^]]+)?\][[:space:]]*(#.*)?$/)
     }
     !skip { print }
   ' "$cfg" >"$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
@@ -119,48 +119,8 @@ remove_retired_tables() {
 }
 remove_retired_tables "$HOME/.codex/config.toml" || exit 1
 
-# Strip retired MCP entries from existing machine-local JSON configs while
-# leaving unaffected files byte-for-byte intact.
-remove_retired_json_mcps() {
-  local cfg="$1"
-  [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
-  python3 - "$cfg" <<'PY' || return 1
-import json, os, pathlib, stat, sys, tempfile
-
-path = pathlib.Path(sys.argv[1])
-data = json.loads(path.read_text(encoding="utf-8"))
-if not isinstance(data, dict):
-    sys.exit(0)
-servers = data.get("mcpServers")
-if not isinstance(servers, dict):
-    sys.exit(0)
-retired = {"agent_talk", "agent-talk", "gpu_switch", "gpu-switch"}
-if not (retired & servers.keys()):
-    sys.exit(0)
-for key in retired:
-    servers.pop(key, None)
-mode = stat.S_IMODE(path.stat().st_mode)
-tmp_name = None
-try:
-    with tempfile.NamedTemporaryFile("w", encoding="utf-8", dir=path.parent, delete=False) as out:
-        tmp_name = out.name
-        json.dump(data, out, indent=2, ensure_ascii=False)
-        out.write("\n")
-    os.chmod(tmp_name, mode)
-    os.replace(tmp_name, path)
-    tmp_name = None
-finally:
-    if tmp_name is not None:
-        try:
-            os.unlink(tmp_name)
-        except OSError:
-            pass
-print(f"removed retired MCP entries from {path}")
-PY
-}
-
 # Antigravity CLI (agy): ~/.gemini/AGENTS.md links the shared global rules,
-# skills come through ~/.agents/skills, and mcp_config.json is machine-local.
+# skills come through ~/.agents/skills, and MCP servers are managed outside dotfiles.
 mkdir -p "$HOME/.gemini/config"
 link "agent/common/rules/GLOBAL.md" "$HOME/.gemini/AGENTS.md"
 for retired in rules agents; do
@@ -169,12 +129,6 @@ for retired in rules agents; do
     unlink "$HOME/.gemini/config/$retired" || exit 1
   fi
 done
-gemini_mcp="$HOME/.gemini/config/mcp_config.json"
-if [ -f "$gemini_mcp" ] && [ ! -L "$gemini_mcp" ] && ! grep -q '[^[:space:]]' "$gemini_mcp"; then
-  rm -f "$gemini_mcp" || exit 1
-fi
-local_config "$gemini_mcp" "$(pwd)/agent/antigravity/mcp_config.json"
-remove_retired_json_mcps "$gemini_mcp" || exit 1
 
 mkdir -p "$HOME/.agents"
 link "agent/common/skills" "$HOME/.agents"

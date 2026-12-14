@@ -17,14 +17,6 @@ multi_agent = true
 max_threads = 6
 max_depth = 2
 
-[mcp_servers.obscura]
-command = "obscura"
-args = ["mcp"]
-required = false
-
-[mcp_servers.openaiDeveloperDocs]
-url = "https://developers.openai.com/mcp"
-
 [tui]
 # Completion and approval notifications use emit-turn-end.sh so MOCA_URL
 # stays the one notification path without duplicate TUI BELs.

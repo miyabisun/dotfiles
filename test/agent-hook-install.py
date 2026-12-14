@@ -42,19 +42,15 @@ with tempfile.TemporaryDirectory() as temp:
         config = tomllib.loads((home / '.codex/config.toml').read_text())
         subprocess.run([str(home / '.local/bin' / config['notify'][0]),
                         json.dumps({'type': 'agent-turn-complete'})], env=env, check=True, timeout=15)
-        assert not {'agent_talk', 'agent-talk', 'gpu_switch', 'gpu-switch'} & config.get('mcp_servers', {}).keys()
 
     install()
     launch_hooks()
 
-    # Existing local settings must lose only the retired registrations.
+    # Existing local settings (including user-managed MCP servers) must be preserved
+    # while retired role tables are removed.
     path = home / '.codex/config.toml'
     with path.open('a') as file:
-        file.write('\n[mcp_servers.agent_talk]\ncommand = "missing-peer"\n')
-        file.write('[mcp_servers.agent_talk.env]\nTOKEN = "retired"\n')
-        file.write('[mcp_servers.gpu_switch]\nurl = "http://127.0.0.1:5019/mcp"\n')
-        file.write("[[skills.config]]\npath = '/keep/skill'\nenabled = false\n")
-        file.write("[mcp_servers.'gpu-switch']\nurl = 'http://127.0.0.1:5019/mcp'\n")
+        file.write("\n[[skills.config]]\npath = '/keep/skill'\nenabled = false\n")
         file.write('[mcp_servers.custom]\ncommand = "custom-mcp"\n')
         file.write('[machine_local]\nauth = "keep"\n')
         file.write('[agents.designer]\nconfig_file = "agents/designer.toml"\n')

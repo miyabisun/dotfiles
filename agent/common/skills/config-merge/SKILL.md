@@ -1,10 +1,10 @@
 ---
 name: config-merge
 description: >-
-  agent harness の live config (~/.codex/config.toml、~/.gemini/config/mcp_config.json)
-  と、~/projects/miyabisun/dotfiles 側の portable な config を突き合わせる。
-  設定がローカルで変わったとき、dotfiles が別のマシンから設定を持ち込んだとき、
-  または user がマシン固有の状態を失わずに config の merge・同期・promote・
+  Codex の live config (~/.codex/config.toml) と、~/projects/miyabisun/dotfiles 側の
+  portable な config を突き合わせる。MCP サーバー設定は非公開の home-mcp 側で管理するため
+  dotfiles へは昇格させない。設定がローカルで変わったとき、dotfiles が別のマシンから設定を
+  持ち込んだとき、または user がマシン固有の状態を失わずに config の merge・同期・promote・
   配布を求めたときに使う。
 ---
 
@@ -21,7 +21,8 @@ portable な意図は dotfiles に置き、runtime やマシン固有の状態�
 | harness | 稼働 (live) | 共有 (dotfiles) | 形式 |
 | --- | --- | --- | --- |
 | Codex | `$HOME/.codex/config.toml` | `agent/codex/config.toml` | TOML |
-| Antigravity CLI (agy) | `$HOME/.gemini/config/mcp_config.json` | `agent/antigravity/mcp_config.json` | JSON |
+
+MCP サーバー設定（`~/.gemini/config/mcp_config.json` および `~/.codex/config.toml` の `mcp_servers.*`）は非公開の `home-mcp` 側で管理するため、`dotfiles` との同期対象には含めない。
 
 dotfiles の root は `$HOME/projects/miyabisun/dotfiles` である。
 
@@ -54,15 +55,12 @@ runtime の状態**である。
 
 - 認証・credential・token・session の状態・履歴
 - マシンの path・デバイス固有のコマンド・host 固有の endpoint
-- Codex: `projects.*` / `tui.model_availability_nux.*` / `hooks.state.*`
-- agy: `serverUrl` (`url`) を持つ remote の `mcpServers.*`（接続先はマシンごとに登録し、dotfiles の template へ入れない）
+- Codex: `projects.*` / `tui.model_availability_nux.*` / `hooks.state.*` / `mcp_servers.*`（MCP サーバーは非公開 `home-mcp` で管理し、`dotfiles` へ昇格させない）
 
 secret や host 限定の値を含まないなら、次は portable の候補として扱う:
 
 - Codex: model・personality・approvals・sandbox といった振る舞いの既定値 /
-  `features.*` / `agents.*` / 再利用できる `mcp_servers.*` の定義 /
-  恒常的な TUI と通知の設定 / 再利用できる hooks と sandbox の設定
-- agy: host に依らない `command` の `mcpServers.*` (例: `obscura mcp`)
+  `features.*` / `agents.*` / 恒常的な TUI と通知の設定 / 再利用できる hooks と sandbox の設定
 
 混在する table や object は field ごとに分類する。**key の順序が動いただけで
 値が同じものは差分として扱わない**（harness が書き戻すときに順序を並べ替える
