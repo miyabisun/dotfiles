@@ -13,7 +13,7 @@ description: >-
 `video-desk`（`http://127.0.0.1:5018`）は待機列にテイクがある限り順番に動画・静止画を生成し続ける。
 このスキルは MCP `video-desk`（`http://127.0.0.1:5018/mcp`）および HTTP `/api/hold` を使い、
 生成中の 1 本を壊さずに待機列だけを安全に停止・再開するための手順を定める。
-API の正は `miyabi-sunny-side/video-desk` の README（`Holding the queue`・`MCP tools for agents`）が持つ。
+API の正は `miyabisun/video-desk` の README（`Holding the queue`・`MCP tools for agents`）が持つ。
 
 ## 使う道具
 

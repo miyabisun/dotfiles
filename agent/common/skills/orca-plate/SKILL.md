@@ -8,7 +8,7 @@ description: >-
 # 公開モデルをプレートへ保存する
 
 OrcaServer MCPを使う。未接続なら[接続手順](../../../README.md#マシン固有の-http-mcp-登録)に従う。
-引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://github.com/miyabi-sunny-side/orca-server/blob/main/docs/mcp.md)で確認する。
+引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://git.sis.jp/miyabisun/orca-server/blob/main/docs/mcp.md)で確認する。
 モデル制作とSTL公開はその作業の既存経路で完了させる。
 
 1. 会話の成果と`scad_models`の公開キーを照合する。ローカルパスを公開キーとみなさない。

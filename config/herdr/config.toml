@@ -52,7 +52,7 @@ key = "prefix+ctrl+k"
 type = "shell"
 command = "herdr-swap workspace previous"
 
-# pen — herdr workspace の仮死トグル (miyabi-sunny-side/pen-cli)
+# pen — herdr workspace の仮死トグル (miyabisun/pen-cli)
 # alt+s: 現在の workspace を TOML へ保存
 [[keys.command]]
 key = "alt+s"

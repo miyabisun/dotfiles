@@ -8,7 +8,7 @@ description: >-
 # 製品・色・AMSを操作する
 
 OrcaServer MCPを使う。未接続なら[接続手順](../../../README.md#マシン固有の-http-mcp-登録)に従う。
-引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://github.com/miyabi-sunny-side/orca-server/blob/main/docs/mcp.md)で確認する。
+引数は接続先のtool schema、詳細は[OrcaServerのMCPガイド](https://git.sis.jp/miyabisun/orca-server/blob/main/docs/mcp.md)で確認する。
 会話と`filament_products/product`で対象製品を特定し、必要な操作だけ行う。
 製品ID、色ID、設定ID、実機ID、slot IDを取り違えない。
 

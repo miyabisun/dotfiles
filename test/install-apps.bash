@@ -94,15 +94,15 @@ fi
 printf '%s\n' "$url" >>"$INSTALL_APPS_TEST_LOG"
 case "$url" in
   https://chatgpt.com/codex/install.sh) command_name=codex ;;
-  https://github.com/miyabi-sunny-side/pen-cli/releases/latest)
+  https://github.com/miyabisun/pen-cli/releases/latest)
     test "$write_out" = '%{url_effective}'
     test -n "$follow_redirects"
-    echo 'https://github.com/miyabi-sunny-side/pen-cli-renamed/releases/tag/v0.1.3'
+    echo 'https://github.com/miyabisun/pen-cli-renamed/releases/tag/v0.1.3'
     exit 0 ;;
   https://forge.example.test/api/v1/repos/custom-owner/pen-cli/releases/latest)
     echo '{"tag_name":"v0.1.3"}'
     exit 0 ;;
-  https://github.com/miyabi-sunny-side/pen-cli-renamed/releases/download/v0.1.3/*|\
+  https://github.com/miyabisun/pen-cli-renamed/releases/download/v0.1.3/*|\
   https://forge.example.test/custom-owner/pen-cli/releases/download/v0.1.3/*)
     case "${url##*/}" in
       pen-linux-x86_64.tar.gz|pen-macos-aarch64.tar.gz) cp "${0%/*}/pen.tar.gz" "$output" ;;

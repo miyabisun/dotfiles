@@ -9,7 +9,7 @@ description: >-
 
 # depot
 
-`depot-server`（`http://studio:5015`）は、完成した動画・画像を LAN 内の端末へ配る置き場である。利用者が見て使う成果物だけを置き、検査・試作置き場にはしない。画面と HTTP API の仕様は `miyabi-sunny-side/depot-server` の README、監視ディレクトリの配備は `home-server` の `systemd/README.md` が持つ。
+`depot-server`（`http://studio:5015`）は、完成した動画・画像を LAN 内の端末へ配る置き場である。利用者が見て使う成果物だけを置き、検査・試作置き場にはしない。画面と HTTP API の仕様は `miyabisun/depot-server` の README、監視ディレクトリの配備は `home-server` の `systemd/README.md` が持つ。
 
 ## 入れる物・入れない物
 

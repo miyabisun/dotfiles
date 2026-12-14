@@ -159,7 +159,7 @@ install_pen() (
 
   base="${FORGE_BASE_URL:-https://github.com}"
   base="${base%/}"
-  repo="${FORGE_OWNER:-miyabi-sunny-side}/pen-cli"
+  repo="${FORGE_OWNER:-miyabisun}/pen-cli"
   fetch=(curl --proto '=https' --tlsv1.2 -fsSL)
   case "$base" in
     https://github.com|https://github.com/*)
