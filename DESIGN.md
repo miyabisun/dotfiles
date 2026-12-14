@@ -52,8 +52,7 @@ prefix 二度押しは herdr がリテラル prefix 送出に予約しており�
 
 herdr は agent 用、tmux は agent を置かないローカル作業場。同じ hjkl 対応を
 tmux でも使う: h/l = tmux window (herdr tab)、j/k = tmux session
-(herdr workspace)。session の上下は `list-sessions` の名前順 (LC_ALL=C、
-`_` 始まりは skip) が唯一の順序で、picker の並びと一致する。
+(herdr workspace)。alt+j / alt+k では `_` で始まるセッションを除き、
+名前順（LC_ALL=C）で移動する。端まで行くと反対の端へ戻る。
 
-tmux の prefix+space / alt+s / alt+x は `tmux-mux` (mux 0.1.1 向けアダプタ)
-の picker / save / close。常設 sidebar (herdr の prefix+b) は tmux には無い。
+tmux の prefix+space と prefix+ctrl+b で実行中のセッション一覧を開く。

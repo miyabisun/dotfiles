@@ -196,6 +196,7 @@ for rel in \
   "meiseki:agent/common/bin/meiseki" \
   "meiseki-lint:agent/common/bin/meiseki-lint" \
   "meiseki-rewrite:agent/common/bin/meiseki-rewrite" \
+  "tmux-mux:config/tmux/bin/tmux-mux" \
   "tmux-session-picker:config/tmux/bin/tmux-session-picker"; do
   name="${rel%%:*}"
   target="$(pwd)/${rel#*:}"
@@ -204,7 +205,6 @@ for rel in \
     unlink "$HOME/.local/bin/$name" || exit 1
   fi
 done
-link "config/tmux/bin/tmux-mux" "$HOME/.local/bin"
 
 # Persistent checkout sync: wire only on machines opting in via sync-checkouts.list.
 if [ -f "$HOME/.config/sync-checkouts.list" ]; then

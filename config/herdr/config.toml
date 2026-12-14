@@ -4,8 +4,7 @@ onboarding = false
 # 実ディレクトリ (sock/log/session) なので dir 単位では張らない)
 #
 # 方針: herdr は agent の指示・task・workspace の ON-OFF。
-# tmux / mux は agent を置かないローカル作業場。指癖だけ共有する
-# (alt+hjkl / alt+s / alt+x / prefix+space)。tmux 側の実体は tmux-mux。
+# tmux はローカル作業用。移動キー (alt+hjkl) は共通。
 # a() は生存 session への attach helper のまま。
 # 参考: split_vertical=prefix+v / new_cwd=follow は herdr 既定のため設定不要。
 # prefix 二度押し (tmux の C-b C-b の指癖) は herdr がリテラル prefix 送出に

@@ -4,6 +4,21 @@ Run these commands from the dotfiles checkout after [installation](../README.md)
 Application downloads and vault access are separate from `bin/install`.
 Checkout sync is the exception: `bin/install` wires it on machines that opt in.
 
+## pen CLI updates
+
+From the checkout, install or update pen:
+
+```bash
+bash bin/install-apps --run-step install_pen
+```
+
+The current version is left in place.
+Downloads must pass checksum and version checks before replacing a binary.
+An installed legacy pen banner is recognized for a one-time upgrade.
+Banner-only v0.1.0/v0.1.1 releases are rejected as new download artifacts.
+Failures preserve the existing binary. Fix the release or connection, then retry.
+Unrecognized targets are refused.
+
 ## Antigravity CLI (agy)
 
 `bin/install-apps` installs Google's Antigravity CLI as `~/.local/bin/agy` when no `agy` is on `PATH`:

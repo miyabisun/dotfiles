@@ -78,11 +78,11 @@ If an update fails, keep existing data and inspect the reported conflict before 
 |---|---|
 | Coding-agent setup and skills | [agent/README.md](agent/README.md) |
 | Neovim bookmark spaces and navigation | [config/nvim/README.md](config/nvim/README.md) |
-| Optional CLI installers and the yomiyasu agent tool | [Tools and secrets](docs/utilities.md) |
+| Optional CLI installers, including pen, and the yomiyasu agent tool | [Tools and secrets](docs/utilities.md) |
 | Rust toolchain through rustup | [Rust toolchain](docs/utilities.md#rust-toolchain) |
 | SOPS + age secrets, SSH keys, and env files | [Secret management](docs/utilities.md#secret-management-sec) |
 
-Local helpers include `sec`, `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, `herdr-swap`, and `tmux-mux`.
+Local helpers include `sec`, `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, and `herdr-swap`.
 Some use separately installed applications; their source and setup are linked above.
 `bin/install-apps` installs optional CLIs.
 Review each script before running it.

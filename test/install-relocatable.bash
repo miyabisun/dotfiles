@@ -80,6 +80,7 @@ mkdir -p "$home1/.local/bin"
 ln -s "$repo_copy/agent/common/bin/meiseki" "$home1/.local/bin/meiseki"
 ln -s "$repo_copy/agent/common/bin/meiseki-lint" "$home1/.local/bin/meiseki-lint"
 ln -s "$repo_copy/config/tmux/bin/tmux-session-picker" "$home1/.local/bin/tmux-session-picker"
+ln -s "$repo_copy/config/tmux/bin/tmux-mux" "$home1/.local/bin/tmux-mux"
 ln -s /opt/elsewhere/meiseki-rewrite "$home1/.local/bin/meiseki-rewrite"
 run_install "$home1" >"$test_root/run1.out"
 
@@ -108,7 +109,6 @@ managed_links="
 .local/bin/with-timeout agent/common/bin/with-timeout
 .local/bin/yomiyasu-lint agent/common/bin/yomiyasu-lint
 .local/bin/cd4a agent/common/bin/cd4a
-.local/bin/tmux-mux config/tmux/bin/tmux-mux
 .config/sheldon/plugins.toml config/zsh/plugins.toml
 "
 while read -r link_rel target_rel; do
@@ -130,8 +130,9 @@ while read -r link_rel target_rel; do
   fi
 done <<<"$managed_links"
 
-for retired in meiseki meiseki-lint tmux-session-picker; do
-  test ! -e "$home1/.local/bin/$retired" && test ! -L "$home1/.local/bin/$retired"
+for retired in meiseki meiseki-lint tmux-session-picker tmux-mux; do
+  test ! -L "$home1/.local/bin/$retired"
+  test ! -e "$home1/.local/bin/$retired"
 done
 test "$(readlink "$home1/.local/bin/meiseki-rewrite")" = /opt/elsewhere/meiseki-rewrite
 

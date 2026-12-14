@@ -30,6 +30,142 @@ run_remote_installer() {
   return "$status"
 }
 
+resolve_forge_base_url() {
+  local base="${FORGE_BASE_URL:-https://github.com}"
+  base="${base%/}"
+  case "$base" in
+    https://*)
+      printf '%s\n' "$base"
+      ;;
+    *)
+      echo "==> Invalid FORGE_BASE_URL (must start with https://): $base" >&2
+      return 1
+      ;;
+  esac
+}
+
+forge_release_url() {
+  local repo="$1"
+  local base
+  local owner="${FORGE_OWNER:-miyabi-sunny-side}"
+  base="$(resolve_forge_base_url)" || return 1
+  printf '%s/%s/%s/releases/latest\n' "$base" "$owner" "$repo"
+}
+
+# Resolve, verify, and atomically install a single-binary Release tarball
+# (<name>-linux-x86_64.tar.gz / <name>-macos-aarch64.tar.gz + .sha256)
+# from GitHub Releases or a Forgejo instance.
+install_release_binary() (
+  name="$1"
+  latest_url="$2"
+  installed_version="${3:-}"
+  target="$HOME/.local/bin/$name"
+
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) archive="${name}-linux-x86_64.tar.gz" ;;
+    Darwin-arm64) archive="${name}-macos-aarch64.tar.gz" ;;
+    *)
+      echo "==> $name does not support $(uname -s)-$(uname -m)" >&2
+      return 1
+      ;;
+  esac
+
+  curl_auth=()
+  case "$latest_url" in
+    https://github.com/*) ;;
+    *)
+      forge_token="${FORGE_TOKEN:-${FORGEJO_TOKEN:-}}"
+      if [ -n "$forge_token" ]; then
+        curl_auth=(-H "Authorization: token $forge_token")
+      fi
+      ;;
+  esac
+
+  # Derive both tag and repository base from the final redirect target so
+  # repository renames work transparently.
+  effective_url="$(curl --proto '=https' --tlsv1.2 -fsSL \
+    ${curl_auth[@]+"${curl_auth[@]}"} \
+    -o /dev/null -w '%{url_effective}' "$latest_url")"
+  repo_base="${effective_url%/releases/tag/*}"
+  latest_version="${effective_url#*/releases/tag/}"
+  if [ "$repo_base" = "$effective_url" ] \
+    || ! printf '%s\n' "$latest_version" | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+$'; then
+    echo "==> Cannot determine latest $name version from $effective_url" >&2
+    return 1
+  fi
+
+  if [ -n "$installed_version" ] && [ "$installed_version" = "${latest_version#v}" ]; then
+    echo "==> $name ${latest_version} already installed"
+    return 0
+  fi
+
+  tmpdir="$(mktemp -d)"
+  target_tmp=""
+  # Invoked indirectly via trap EXIT.
+  # shellcheck disable=SC2329
+  cleanup() {
+    rm -rf "$tmpdir"
+    [ -z "$target_tmp" ] || rm -f "$target_tmp"
+  }
+  trap cleanup EXIT
+  release_url="$repo_base/releases/download/${latest_version}"
+
+  echo "==> Installing $name ${latest_version}..."
+  curl --proto '=https' --tlsv1.2 -fsSL ${curl_auth[@]+"${curl_auth[@]}"} \
+    "$release_url/$archive" -o "$tmpdir/$archive"
+  curl --proto '=https' --tlsv1.2 -fsSL ${curl_auth[@]+"${curl_auth[@]}"} \
+    "$release_url/$archive.sha256" -o "$tmpdir/$archive.sha256"
+
+  read -r expected_hash checksum_name checksum_extra <"$tmpdir/$archive.sha256" || true
+  checksum_name="${checksum_name#\*}"
+  if [ -n "${checksum_extra:-}" ] \
+    || ! printf '%s\n' "${expected_hash:-}" | grep -Eq '^[0-9A-Fa-f]{64}$' \
+    || [ "${checksum_name:-}" != "$archive" ]; then
+    echo "==> Invalid checksum file for $name ${latest_version}" >&2
+    return 1
+  fi
+  actual_hash="$(sha256_digest "$tmpdir/$archive")"
+  if [ "$actual_hash" != "$expected_hash" ]; then
+    echo "==> Checksum mismatch for $name ${latest_version}" >&2
+    return 1
+  fi
+
+  archive_members="$(tar -tzf "$tmpdir/$archive")"
+  bin_members=0
+  license_members=0
+  while IFS= read -r member; do
+    case "$member" in
+      "$name") bin_members=$((bin_members + 1)) ;;
+      LICENSE) license_members=$((license_members + 1)) ;;
+      *)
+        echo "==> Unsafe archive member for $name ${latest_version}: $member" >&2
+        return 1
+        ;;
+    esac
+  done <<<"$archive_members"
+  if [ "$bin_members" -ne 1 ] || [ "$license_members" -gt 1 ]; then
+    echo "==> Invalid archive contents for $name ${latest_version}" >&2
+    return 1
+  fi
+
+  tar -xzf "$tmpdir/$archive" -C "$tmpdir" "$name"
+  if [ ! -f "$tmpdir/$name" ] || [ -L "$tmpdir/$name" ]; then
+    echo "==> Invalid $name binary in release ${latest_version}" >&2
+    return 1
+  fi
+  if [ "$("$tmpdir/$name" --version 2>/dev/null || true)" != "$name ${latest_version#v}" ]; then
+    echo "==> $name binary version does not match ${latest_version}" >&2
+    return 1
+  fi
+
+  mkdir -p "$HOME/.local/bin"
+  target_tmp="$(mktemp "$HOME/.local/bin/.${name}.XXXXXX")"
+  install -m755 "$tmpdir/$name" "$target_tmp"
+  mv -f "$target_tmp" "$target"
+  target_tmp=""
+  echo "==> $name ${latest_version} installed"
+)
+
 # ---------------------------------------------------------------------------
 # Agent CLIs — official standalone installers for Linux and macOS
 # ---------------------------------------------------------------------------
@@ -128,6 +264,36 @@ install_agent_clis() {
   install_codex
   install_agy
 }
+
+# ---------------------------------------------------------------------------
+# pen — suspend and restore herdr workspaces
+# ---------------------------------------------------------------------------
+install_pen() (
+  target="$HOME/.local/bin/pen"
+  recognition='pen — suspend and restore herdr workspaces'
+  installed_version=""
+  latest_url="$(forge_release_url pen-cli)"
+
+  if [ -e "$target" ] || [ -L "$target" ]; then
+    if [ ! -f "$target" ] || [ ! -x "$target" ] || [ -L "$target" ]; then
+      echo "==> Refusing to replace unrecognized pen target: $target" >&2
+      return 1
+    fi
+    version_output="$("$target" --version 2>/dev/null || true)"
+    if printf '%s\n' "$version_output" | grep -Eq '^pen [0-9]+\.[0-9]+\.[0-9]+$'; then
+      installed_version="${version_output#pen }"
+    else
+      help_output="$("$target" 2>&1 || true)"
+      if ! printf '%s\n' "$help_output" | grep -Fq "$recognition"; then
+        echo "==> Refusing to replace unrecognized pen target: $target" >&2
+        return 1
+      fi
+      echo "==> Migrating legacy pen to the latest versioned release..."
+    fi
+  fi
+
+  install_release_binary pen "$latest_url" "$installed_version"
+)
 
 # ---------------------------------------------------------------------------
 # git-delta — syntax-highlighting pager for git diff/log/show
@@ -406,7 +572,7 @@ fi
 # Run each step in a child process so a single failure does not abort remaining
 # steps while preserving fail-fast `set -e` semantics inside each step.
 failed=""
-for step in install_agent_clis install_delta \
+for step in install_agent_clis install_pen install_delta \
   install_age install_sops install_obscura install_chrome_devtools install_agent_tools; do
   if ! bash "$0" --run-step "$step"; then
     failed="$failed $step"
