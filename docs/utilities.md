@@ -6,18 +6,22 @@ Checkout sync is the exception: `bin/install` wires it on machines that opt in.
 
 ## pen CLI updates
 
-From the checkout, install or update pen:
+For a private Forgejo release, set `FORGE_BASE_URL` to the HTTPS server URL and export `FORGEJO_TOKEN` with read access to the repository.
+The installer uses GitHub when `FORGE_BASE_URL` is unset.
+
+Install or update `~/.local/bin/pen`. The installer skips the download if you already have the latest version.
 
 ```bash
 bash bin/install-apps --run-step install_pen
 ```
 
-The current version is left in place.
-Downloads must pass checksum and version checks before replacing a binary.
-An installed legacy pen banner is recognized for a one-time upgrade.
-Banner-only v0.1.0/v0.1.1 releases are rejected as new download artifacts.
-Failures preserve the existing binary. Fix the release or connection, then retry.
-Unrecognized targets are refused.
+If pen is broken, download it again without running the installed copy.
+
+```bash
+bash bin/install-apps --run-step install_pen --force
+```
+
+The installer replaces the file only after the download passes checksum and version checks.
 
 ## Antigravity CLI (agy)
 
