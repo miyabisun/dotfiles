@@ -36,4 +36,4 @@ feature branch を既定ブランチへ統合するときに使う。複数ブ�
 3. **fast-forward 統合**: 既に検証済みの feature を前進させるだけなので、テストやレビューは回し直さない。既定ブランチを `--ff-only` で `<feature>` の HEAD まで進め、`git push origin <default>:<default>` で送信する（非 fast-forward で弾かれたら 1 からやり直す）。
 4. **ブランチと worktree の片付け**: push 成功後、速やかに feature branch を削除する。
    - 専用 worktree を使っていた場合は clean なことを確認し、`agent-test run` を行っていた環境では worktree 内で `agent-test finish` を実行してから `git worktree remove <path>` で外す。
-   - local は `git branch -d <feature>`、remote に push 済みなら `git push origin --delete <feature>` で削除する（他者が使用中や未保存変更がある worktree は強制削除せず残件として報告する）。
+   - local は `git branch -d <feature>`、remote に push 済みなら `git push origin --delete <feature>` で削除する。他の人が使っている worktree や未保存の変更がある worktree はそのまま残し、場所と理由を報告する。

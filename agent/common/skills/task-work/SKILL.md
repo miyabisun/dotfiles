@@ -2,7 +2,7 @@
 name: task-work
 description: >-
   task-server の ready タスクを完走する。「〇〇のタスクを全て片付けて」「タスクを全てこなして」「task-server のタスクを消化して」など、
-  対象プロジェクトまたは全体のタスクを一括処理するときに使う。親はタスクの振り分けと merge 前の一次情報検品に専念し、実装は 1 件ずつ新規サブエージェントへ委譲する。単発の開発依頼には使わない。
+  対象プロジェクトまたは全体のタスクを一括処理するときに使う。親が実装を 1 件ずつ新しいサブエージェントに任せ、最後に依頼全体が完了したか確かめる。単発の開発依頼には使わない。
 ---
 
 # task-work
@@ -12,12 +12,12 @@ task-server（MCP: `task_list` / `task_get` / `task_search` / `task_create` / `t
 
 ## 統括・検品モード（親エージェント）
 
-コンテキスト肥大による手抜きと不良の本番流出を防ぐため、親は実装を自分で行わず、**merge 前の一次情報検品**と統合・リリース管理に徹する。同一 repo での競合を避けるため、実装サブエージェントは 1 件ずつ直列に動かす。
+親が依頼全体を担当し、各タスクの検品・統合・リリースと、統合後の動作確認を行う。実装はサブエージェントに任せ、同一 repo での競合を避けるため 1 件ずつ進める。
 
 1. **対象範囲の確定**:
    - 発言に `project` / `tag` があればそれを使う（未命名 pane なら [herdr-pane](../herdr-pane/SKILL.md) で命名しておくと次回から省略できる）。
    - 省略時はいきなり全プロジェクトへ広げず、① [herdr-pane](../herdr-pane/SKILL.md) の現在名 → ② 直前の会話文脈 → ③ 現在の `cwd` の順に `task_list(ready_only=true)` の `project` / `tag` と照合する。一意に絞れなければ番号付き候補を返して選んでもらう（「全プロジェクト」「全体」と明示されたときだけ全体対象にする）。
-   - `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）と人手作業は対象外として残件にする。
+   - `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）のタスクと人の手が必要な作業は今回の対象から外し、最後に報告する。
 2. **タスクの割り当て（1 件ずつ新規サブエージェント）**:
    - 同一 repo のタスクを優先度順に並べ、毎回**新規のサブエージェント**（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）を起動して次の依頼を渡す（密接不可分な極小タスクのみ 1 人へまとめてよい）。
    - 渡す指示: `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
@@ -31,7 +31,8 @@ task-server（MCP: `task_list` / `task_get` / `task_search` / `task_create` / `t
    - **合格**: [git](../git/SKILL.md) の merge 手順で既定ブランチへ fast-forward 統合・push し、worktree と `/tmp/task-<id>*` の一時証跡を片付け、`task_append(id, text="## 結果\n- commit: <sha>\n- 検証: <コマンドと結果>", status="done", expected_status="wip")` で閉じる。
 5. **Repo 単位のまとめ Release**:
    - 対象 repo の `ready` タスクがすべて統合された時点で、リリース対象 repo（バイナリ・Docker image 等）かつ新規 commit があれば、既定ブランチで [bump-tag](../bump-tag/SKILL.md)（既定 `patch`、タスクに `release:minor` 等があればその水準）を **1 回だけ**実行し、CI 完了と公開成果物を確認する。
-6. 対象範囲の `ready` が無くなるまで 2〜5 を繰り返し、最後に完了一覧（ID・commit・release・検品で潰した欠陥）と残件を短く報告する。
+6. 対象の `ready` がなくなるまで手順 2〜5 を繰り返す。最後に親が [deliver](../deliver/SKILL.md) に従って統合後の実物を元の依頼と照らし合わせる。必要な修正があればタスクにして手順 2 に戻る。
+7. 完了したタスク（ID・commit・release・検品で直した不具合）を短く報告する。まだ終わっていない作業があれば、内容と理由も伝える。
 
 ## 1 件実装モード（サブエージェント / worker）
 
