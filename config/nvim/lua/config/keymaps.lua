@@ -82,3 +82,45 @@ vim.api.nvim_create_autocmd("FileType", {
 
 -- Diagnostics
 map("n", "gl", vim.diagnostic.open_float, { desc = "Show line diagnostics" })
+
+-- Go to definition in a right vertical split (avoid Vim's built-in gd search highlight)
+local lsp_wait_shown = false
+
+local function clear_lsp_wait_msg()
+  if not lsp_wait_shown then return end
+  lsp_wait_shown = false
+  if vim.fn.mode() == "n" then
+    vim.api.nvim_echo({ { "" } }, false, {})
+  end
+end
+
+vim.api.nvim_create_autocmd("LspAttach", {
+  callback = clear_lsp_wait_msg,
+})
+
+map("n", "gd", function()
+  local clients = vim.lsp.get_clients({ bufnr = 0, method = "textDocument/definition" })
+  if #clients == 0 then
+    lsp_wait_shown = true
+    vim.api.nvim_echo({ { "LSP起動待ち…", "Comment" } }, false, {})
+    vim.defer_fn(clear_lsp_wait_msg, 3000)
+    return
+  end
+  clear_lsp_wait_msg()
+  vim.lsp.buf.definition({
+    on_list = function(options)
+      if #options.items == 1 then
+        local item = options.items[1]
+        local bufnr = item.bufnr or vim.fn.bufadd(item.filename)
+        vim.bo[bufnr].buflisted = true
+        vim.cmd("rightbelow vsplit")
+        vim.api.nvim_win_set_buf(0, bufnr)
+        vim.api.nvim_win_set_cursor(0, { item.lnum, math.max((item.col or 1) - 1, 0) })
+        vim.cmd("normal! zv")
+      else
+        vim.fn.setqflist({}, " ", options)
+        vim.cmd("botright copen")
+      end
+    end,
+  })
+end, { desc = "Go to definition (right split)" })
