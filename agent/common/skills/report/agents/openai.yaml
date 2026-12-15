@@ -1,0 +1,4 @@
+interface:
+  display_name: "レポートに纏める"
+  short_description: "調査や検証の結果をスマホで読める形にまとめ、Report Server で共有する"
+  default_prompt: "$report を使って、今回の結果をレポートに纏めてください。"

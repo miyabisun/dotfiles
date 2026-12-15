@@ -69,6 +69,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 
 ## 実行環境・常駐サービス連携
 
+- [report](common/skills/report/SKILL.md) は調査や検証の結果をスマホで読める Markdown にまとめ、Report Server で共有する。設定や測定値は YAML、図を含む資料は単独の HTML にできる。
 - **完了通知**: `~/.local/bin/emit-turn-end.sh` が同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。
 - **agent-talk**: ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon（配備は `miyabisun/home-server` の `systemd/agent-talk/`）。受信側の扱いは [agent-talk](common/skills/agent-talk/SKILL.md)。
 - **GPU と成果物**: `studio` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。

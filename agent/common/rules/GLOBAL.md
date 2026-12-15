@@ -15,6 +15,7 @@
 | アイデアの記録・アイデア出し・調査・タスク化 | `idea` |
 | 自分が手を動かす ToDo の追加・確認・完了（「todoに追加して」「todo-server」） | `todo` |
 | ラベルを印刷する・プレビューする（「ラベルをプリントして」「label-server」） | `label-print` |
+| 調査・検証結果をレポートに纏める、レポートにまとめる、既存のレポートを更新する | `report` |
 | 作った動画・画像を user に見せる・depot の物を消す | `depot` |
 | video-desk の待機列を止める・再開する・状況を見る | `video-desk-queue` |
 | agent-talk のブラウザから届いた人間の指示への対応 | `agent-talk` |
