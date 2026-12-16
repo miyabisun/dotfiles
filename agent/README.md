@@ -12,6 +12,9 @@ agent/
 │   ├── hooks/ + hooks.json
 │   ├── config.toml
 │   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
+└── orca/            # Dedicated HOME setup for headless Orca (Codex + Antigravity)
+    ├── setup        # Idempotent installer & status check (`orca-agents-setup`)
+    └── README.md    # Modes, Manual permissions, auth/re-auth procedures
 ```
 
 `bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）。
@@ -22,7 +25,7 @@ agent/
 | `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` |
 | `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json`, `~/.codex/herdr-agent-state.sh` | `agent/codex/*` |
 | `~/.config/cd4a/config.json` | `config/cd4a/config.json` |
-| `~/.local/bin/{agent-test,bump-tag,cd4a,codex-worker,review,with-timeout,yomiyasu-lint}` | `agent/common/bin/*` |
+| `~/.local/bin/{agent-test,bump-tag,cd4a,codex-worker,orca-agents-setup,review,with-timeout,yomiyasu-lint}` | `agent/common/bin/*`, `agent/orca/setup` |
 
 次の設定は machine-local なコピーとして配置する。
 

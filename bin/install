@@ -147,6 +147,7 @@ link "agent/common/bin/bump-tag" "$HOME/.local/bin"
 link "agent/common/bin/with-timeout" "$HOME/.local/bin"
 link "agent/common/bin/yomiyasu-lint" "$HOME/.local/bin"
 link "agent/common/bin/cd4a" "$HOME/.local/bin"
+link "agent/orca/setup" "$HOME/.local/bin/orca-agents-setup"
 for rel in \
   "meiseki:agent/common/bin/meiseki" \
   "meiseki-lint:agent/common/bin/meiseki-lint" \

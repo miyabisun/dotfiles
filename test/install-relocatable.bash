@@ -110,6 +110,7 @@ managed_links="
 .local/bin/with-timeout agent/common/bin/with-timeout
 .local/bin/yomiyasu-lint agent/common/bin/yomiyasu-lint
 .local/bin/cd4a agent/common/bin/cd4a
+.local/bin/orca-agents-setup agent/orca/setup
 .config/sheldon/plugins.toml config/zsh/plugins.toml
 "
 while read -r link_rel target_rel; do

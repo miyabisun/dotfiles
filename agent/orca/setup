@@ -1,0 +1,659 @@
+#!/usr/bin/env python3
+"""Configure Orca's dedicated HOME for Codex (Terminal) and Antigravity (Chat/ACP).
+
+Host $HOME configs (~/.codex/hooks.json, ~/.codex/config.toml, ~/.gemini/config/hooks.json)
+are never modified, and host credentials/tokens are never copied or logged.
+"""
+import argparse
+import copy
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import tomllib
+import uuid
+
+START_MARK = "# DOTFILES_ORCA_START"
+END_MARK = "# DOTFILES_ORCA_END"
+ORCA_HOOK_MARKER = "orca-agent-hook-form="
+EXCLUDED_DEV_HOOK_PATTERNS = ("herdr-agent-state.sh",)
+
+HELPER_BIN_LINKS = (
+    ("agent-test", "agent/common/bin/agent-test"),
+    ("bump-tag", "agent/common/bin/bump-tag"),
+    ("cd4a", "agent/common/bin/cd4a"),
+    ("review", "agent/common/bin/review"),
+    ("sec", "bin/sec"),
+    ("with-timeout", "agent/common/bin/with-timeout"),
+    ("yomiyasu-lint", "agent/common/bin/yomiyasu-lint"),
+)
+
+CODEX_TOP_LEVEL_DEFAULTS = (
+    ("approval_policy", '"on-request"'),
+    ("sandbox_mode", '"read-only"'),
+    ("personality", '"pragmatic"'),
+    ("web_search", '"live"'),
+)
+
+CODEX_REQUIRED_FEATURES = (
+    ("hooks", "true"),
+    ("multi_agent", "true"),
+)
+
+TABLE_HEADER_RE = re.compile(r"^\s*(\[\[[^\]]+\]\]|\[[^\[\]]+\])\s*(?:#.*)?$")
+KEY_ASSIGN_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=")
+
+
+def repo_root() -> Path:
+    return Path(__file__).resolve().parents[2]
+
+
+def resolve_paths(env: dict[str, str] | None = None) -> tuple[Path, Path, Path]:
+    src = os.environ if env is None else env
+    home_raw = src.get("HOME", "").rstrip("/")
+    if not home_raw:
+        raise ValueError("HOME is not set")
+    suffix = "/.local/share/orca-ide/home"
+    default_host = home_raw[: -len(suffix)] if home_raw.endswith(suffix) else home_raw
+    host_home = Path(src.get("ORCA_HOST_HOME") or default_host)
+    orca_root = Path(src.get("ORCA_IDE_ROOT") or (host_home / ".local/share/orca-ide"))
+    orca_home = Path(src.get("ORCA_IDE_HOME") or (orca_root / "home"))
+    user_data = Path(src.get("ORCA_USER_DATA_PATH") or (orca_home / ".config/orca"))
+    if orca_home.resolve() == host_home.resolve():
+        raise ValueError(
+            f"refusing to run: ORCA_IDE_HOME ({orca_home}) must be distinct from host HOME ({host_home})"
+        )
+    return host_home, orca_home, user_data
+
+
+def _group_signature(group: dict) -> tuple[str | None, tuple[str, ...]]:
+    matcher = group.get("matcher")
+    cmds = tuple(
+        h.get("command", "")
+        for h in group.get("hooks", [])
+        if isinstance(h, dict) and isinstance(h.get("command"), str)
+    )
+    return (matcher if isinstance(matcher, str) else None, cmds)
+
+
+def _filter_dev_groups(groups: list) -> list[dict]:
+    filtered: list[dict] = []
+    for group in groups:
+        if not isinstance(group, dict):
+            continue
+        hooks = [
+            copy.deepcopy(h)
+            for h in group.get("hooks", [])
+            if isinstance(h, dict)
+            and not any(pat in str(h.get("command", "")) for pat in EXCLUDED_DEV_HOOK_PATTERNS)
+        ]
+        if not hooks:
+            continue
+        entry = copy.deepcopy(group)
+        entry["hooks"] = hooks
+        filtered.append(entry)
+    return filtered
+
+
+def merge_codex_hooks(existing: dict | None, source: dict) -> dict:
+    """Merge dotfiles dev hooks into Orca's Codex hooks.json without duplicating or moving index 0."""
+    result = copy.deepcopy(existing) if isinstance(existing, dict) else {}
+    hooks_map = result.setdefault("hooks", {})
+    if not isinstance(hooks_map, dict):
+        hooks_map = {}
+        result["hooks"] = hooks_map
+
+    source_hooks = source.get("hooks", {}) if isinstance(source, dict) else {}
+    for event, raw_groups in source_hooks.items():
+        if not isinstance(raw_groups, list):
+            continue
+        dev_groups = _filter_dev_groups(raw_groups)
+        if not dev_groups:
+            continue
+        target_groups = hooks_map.setdefault(event, [])
+        if not isinstance(target_groups, list):
+            target_groups = []
+            hooks_map[event] = target_groups
+
+        for dev_group in dev_groups:
+            sig = _group_signature(dev_group)
+            matched_idx = None
+            for idx, existing_group in enumerate(target_groups):
+                if isinstance(existing_group, dict) and _group_signature(existing_group) == sig:
+                    matched_idx = idx
+                    break
+            if matched_idx is not None:
+                target_groups[matched_idx] = copy.deepcopy(dev_group)
+            else:
+                target_groups.append(copy.deepcopy(dev_group))
+    return result
+
+
+def count_duplicate_hooks(data: dict) -> int:
+    hooks_map = data.get("hooks", {}) if isinstance(data, dict) else {}
+    duplicates = 0
+    for groups in hooks_map.values():
+        if not isinstance(groups, list):
+            continue
+        seen: set[tuple[str | None, str]] = set()
+        for group in groups:
+            if not isinstance(group, dict):
+                continue
+            matcher = group.get("matcher") if isinstance(group.get("matcher"), str) else None
+            for hook in group.get("hooks", []):
+                if not isinstance(hook, dict) or not isinstance(hook.get("command"), str):
+                    continue
+                key = (matcher, hook["command"])
+                if key in seen:
+                    duplicates += 1
+                else:
+                    seen.add(key)
+    return duplicates
+
+
+def update_codex_config_toml(existing_text: str) -> str:
+    """Ensure safe manual defaults and [features] hooks=true while preserving all existing tables."""
+    parsed = tomllib.loads(existing_text) if existing_text.strip() else {}
+    lines = existing_text.splitlines()
+
+    # 1. Insert missing top-level defaults before the first table header.
+    missing_top = [
+        f"{key} = {val}" for key, val in CODEX_TOP_LEVEL_DEFAULTS if key not in parsed
+    ]
+    if missing_top:
+        first_table = next(
+            (i for i, line in enumerate(lines) if TABLE_HEADER_RE.match(line)),
+            len(lines),
+        )
+        prefix = lines[:first_table]
+        suffix = lines[first_table:]
+        while prefix and prefix[-1] == "":
+            prefix.pop()
+        new_lines = list(prefix) + missing_top
+        if suffix:
+            new_lines.append("")
+            new_lines.extend(suffix)
+        lines = new_lines
+
+    # 2. Ensure [features] has hooks = true and multi_agent = true.
+    feat_start = None
+    feat_end = len(lines)
+    for idx, line in enumerate(lines):
+        m = TABLE_HEADER_RE.match(line)
+        if not m:
+            continue
+        header = m.group(1).strip()
+        if feat_start is None and header == "[features]":
+            feat_start = idx
+        elif feat_start is not None:
+            feat_end = idx
+            break
+
+    if feat_start is None:
+        while lines and lines[-1] == "":
+            lines.pop()
+        if lines:
+            lines.append("")
+        lines.append("[features]")
+        for key, val in CODEX_REQUIRED_FEATURES:
+            lines.append(f"{key} = {val}")
+    else:
+        body = lines[feat_start + 1 : feat_end]
+        present: dict[str, int] = {}
+        for rel_idx, line in enumerate(body):
+            km = KEY_ASSIGN_RE.match(line)
+            if km:
+                present[km.group(1)] = rel_idx
+        for key, val in CODEX_REQUIRED_FEATURES:
+            if key in present:
+                if key == "hooks":
+                    body[present[key]] = f"{key} = {val}"
+            else:
+                insert_at = len(body)
+                while insert_at > 0 and body[insert_at - 1].strip() == "":
+                    insert_at -= 1
+                body.insert(insert_at, f"{key} = {val}")
+        lines = lines[: feat_start + 1] + body + lines[feat_end:]
+
+    output = "\n".join(lines).rstrip("\n") + "\n"
+    tomllib.loads(output)
+    return output
+
+
+def render_shell_env_block() -> str:
+    return "\n".join(
+        [
+            START_MARK,
+            '# Managed by dotfiles agent/orca/setup: PATH and shared knowledge path for Orca HOME.',
+            '_orca_host_home="${ORCA_HOST_HOME:-${HOME%/.local/share/orca-ide/home}}"',
+            '_orca_prepend_path() {',
+            '  [ -d "$1" ] || return 0',
+            '  case ":$PATH:" in',
+            '    *:"$1":*) ;;',
+            '    *) export PATH="$1:$PATH" ;;',
+            '  esac',
+            '}',
+            'for _orca_dir in \\',
+            '  "$_orca_host_home/.bun/bin" \\',
+            '  "$_orca_host_home/go/bin" \\',
+            '  "$_orca_host_home/.local/share/fnm/aliases/default/bin" \\',
+            '  "$_orca_host_home/.cargo/bin" \\',
+            '  "$_orca_host_home/.local/bin" \\',
+            '  "$HOME/.local/bin"; do',
+            '  _orca_prepend_path "$_orca_dir"',
+            'done',
+            'if [ -z "${KNOWLEDGE_REPO:-}" ] && [ -d "$_orca_host_home/projects/household/knowledge" ]; then',
+            '  export KNOWLEDGE_REPO="$_orca_host_home/projects/household/knowledge"',
+            'fi',
+            'unset _orca_host_home _orca_dir',
+            'unset -f _orca_prepend_path',
+            END_MARK,
+        ]
+    )
+
+
+def update_managed_block(existing_text: str, block: str) -> str:
+    lines = existing_text.splitlines()
+    start_indices = [i for i, line in enumerate(lines) if line == START_MARK]
+    end_indices = [i for i, line in enumerate(lines) if line == END_MARK]
+    if not start_indices and not end_indices:
+        prefix = existing_text.rstrip("\n")
+        return f"{prefix}\n\n{block}\n" if prefix else f"{block}\n"
+    if len(start_indices) != 1 or len(end_indices) != 1 or start_indices[0] > end_indices[0]:
+        raise ValueError(
+            f"broken managed block markers ({len(start_indices)} start / {len(end_indices)} end)"
+        )
+    before = lines[: start_indices[0]]
+    after = lines[end_indices[0] + 1 :]
+    combined = before + block.splitlines() + after
+    return "\n".join(combined).rstrip("\n") + "\n"
+
+
+def atomic_write_text(path: Path, content: str, mode: int | None = None) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_symlink():
+        path.unlink()
+    fd, tmp_name = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+        if mode is not None:
+            os.chmod(tmp_name, mode)
+        os.replace(tmp_name, path)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+
+
+def ensure_symlink(target: Path, link_path: Path) -> None:
+    link_path.parent.mkdir(parents=True, exist_ok=True)
+    if link_path.is_symlink():
+        if os.readlink(link_path) == str(target):
+            return
+        link_path.unlink()
+    elif link_path.exists():
+        raise RuntimeError(f"refusing to replace existing non-symlink: {link_path}")
+    os.symlink(str(target), str(link_path))
+
+
+def ensure_regular_file_copy(path: Path, default_content: str) -> str:
+    """Break a symlink without touching its target, returning current text content."""
+    if path.is_symlink():
+        try:
+            content = path.read_text(encoding="utf-8")
+        except OSError:
+            content = default_content
+        path.unlink()
+        atomic_write_text(path, content)
+        return content
+    if path.exists():
+        return path.read_text(encoding="utf-8")
+    return default_content
+
+
+def read_runtime_endpoint(user_data: Path) -> tuple[str, str]:
+    meta_path = user_data / "orca-runtime.json"
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    token = meta.get("authToken")
+    transports = meta.get("transports") or []
+    unix_ep = next(
+        (t.get("endpoint") for t in transports if isinstance(t, dict) and t.get("kind") == "unix"),
+        None,
+    )
+    if not unix_ep or not token:
+        raise RuntimeError(f"incomplete Orca runtime metadata at {meta_path}")
+    return str(unix_ep), str(token)
+
+
+def orca_rpc_call(user_data: Path, method: str, params: dict | None = None, timeout: float = 10.0) -> dict:
+    sock_path, token = read_runtime_endpoint(user_data)
+    payload: dict = {"id": str(uuid.uuid4()), "authToken": token, "method": method}
+    if params is not None:
+        payload["params"] = params
+    with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
+        sock.settimeout(timeout)
+        sock.connect(sock_path)
+        sock.sendall((json.dumps(payload) + "\n").encode("utf-8"))
+        raw = sock.makefile("r", encoding="utf-8").readline()
+    if not raw:
+        raise RuntimeError(f"empty RPC response from Orca runtime for {method}")
+    resp = json.loads(raw)
+    if not resp.get("ok"):
+        err = resp.get("error") or {}
+        code = err.get("code", "rpc_error")
+        msg = err.get("message", "unknown error")
+        raise RuntimeError(f"Orca RPC {method} failed ({code}): {msg}")
+    return resp.get("result") or {}
+
+
+def resolve_orca_bin(explicit: str | None, host_home: Path) -> str:
+    if explicit:
+        return explicit
+    candidate = host_home / ".local/bin/orca-ide"
+    if candidate.exists() and os.access(candidate, os.X_OK):
+        return str(candidate)
+    found = shutil.which("orca-ide")
+    if found:
+        return found
+    raise FileNotFoundError("orca-ide executable not found")
+
+
+def sync_codex_files(root: Path, orca_home: Path) -> None:
+    codex_dir = orca_home / ".codex"
+    codex_dir.mkdir(parents=True, exist_ok=True)
+
+    hooks_path = codex_dir / "hooks.json"
+    existing_hooks_raw = ensure_regular_file_copy(hooks_path, "{}\n")
+    existing_hooks = json.loads(existing_hooks_raw) if existing_hooks_raw.strip() else {}
+    source_hooks = json.loads((root / "agent/codex/hooks.json").read_text(encoding="utf-8"))
+    merged_hooks = merge_codex_hooks(existing_hooks, source_hooks)
+    atomic_write_text(hooks_path, json.dumps(merged_hooks, indent=2, ensure_ascii=False) + "\n", mode=0o644)
+
+    config_path = codex_dir / "config.toml"
+    existing_cfg_raw = ensure_regular_file_copy(config_path, "")
+    existing_mode = config_path.stat().st_mode & 0o777 if config_path.exists() else 0o600
+    updated_cfg = update_codex_config_toml(existing_cfg_raw)
+    atomic_write_text(config_path, updated_cfg, mode=existing_mode)
+
+
+def apply_setup(
+    host_home: Path,
+    orca_home: Path,
+    user_data: Path,
+    orca_bin: str | None = None,
+    skip_runtime: bool = False,
+    root: Path | None = None,
+) -> dict:
+    root = repo_root() if root is None else root.resolve()
+    for d in (
+        orca_home,
+        orca_home / ".agents",
+        orca_home / ".codex",
+        orca_home / ".gemini",
+        orca_home / ".gemini/config",
+        orca_home / ".local/bin",
+        orca_home / ".config",
+        user_data,
+    ):
+        d.mkdir(parents=True, exist_ok=True)
+
+    ensure_symlink(root / "agent/common/skills", orca_home / ".agents/skills")
+    ensure_symlink(root / "agent/common/rules/GLOBAL.md", orca_home / ".codex/AGENTS.md")
+    ensure_symlink(root / "agent/common/rules/GLOBAL.md", orca_home / ".gemini/AGENTS.md")
+    ensure_symlink(root / "agent/codex/hooks", orca_home / ".codex/hooks")
+    for bin_name, rel_target in HELPER_BIN_LINKS:
+        ensure_symlink(root / rel_target, orca_home / ".local/bin" / bin_name)
+
+    block = render_shell_env_block()
+    for rc_name in (".bashrc", ".profile"):
+        rc_path = orca_home / rc_name
+        existing_rc = rc_path.read_text(encoding="utf-8") if rc_path.exists() else ""
+        atomic_write_text(rc_path, update_managed_block(existing_rc, block))
+
+    sync_codex_files(root, orca_home)
+
+    runtime_applied = False
+    if not skip_runtime:
+        orca_rpc_call(user_data, "settings.mutateAgentLaunch", {"type": "permission", "choice": "ask"})
+        orca_rpc_call(
+            user_data,
+            "settings.update",
+            {
+                "agentDefaultSurface": "terminal",
+                "agentStatusHooksEnabled": True,
+                "nativeChatPermissionMode": "ask",
+                "antigravityGoogleSignIn": "auto",
+            },
+        )
+        cli = resolve_orca_bin(orca_bin, host_home)
+        cli_env = dict(
+            os.environ,
+            HOME=str(host_home),
+            ORCA_HOST_HOME=str(host_home),
+            ORCA_IDE_HOME=str(orca_home),
+            ORCA_USER_DATA_PATH=str(user_data),
+        )
+        proc = subprocess.run(
+            [cli, "agent", "hooks", "on"],
+            env=cli_env,
+            capture_output=True,
+            text=True,
+        )
+        if proc.returncode != 0:
+            detail = (proc.stderr or proc.stdout).strip()
+            raise RuntimeError(f"orca-ide agent hooks on failed (exit {proc.returncode}): {detail}")
+        # Re-merge after Orca reconciles hooks so both Orca and dotfiles hooks coexist without duplicates.
+        sync_codex_files(root, orca_home)
+        runtime_applied = True
+
+    return {
+        "ok": True,
+        "host_home": str(host_home),
+        "orca_home": str(orca_home),
+        "user_data": str(user_data),
+        "runtime_applied": runtime_applied,
+    }
+
+
+def check_auth_status(host_home: Path, orca_home: Path) -> dict:
+    search_path = os.pathsep.join(
+        [
+            str(orca_home / ".local/bin"),
+            str(host_home / ".local/bin"),
+            os.environ.get("PATH", "/usr/bin:/bin"),
+        ]
+    )
+    sub_env = dict(
+        os.environ,
+        HOME=str(orca_home),
+        ORCA_HOST_HOME=str(host_home),
+        ORCA_IDE_HOME=str(orca_home),
+        XDG_CONFIG_HOME=str(orca_home / ".config"),
+        XDG_DATA_HOME=str(orca_home / ".local/share"),
+        XDG_STATE_HOME=str(orca_home / ".local/state"),
+        XDG_CACHE_HOME=str(orca_home / ".cache"),
+        PATH=search_path,
+    )
+
+    def probe(binary: str, args: list[str], login_cmd: str) -> dict:
+        exe = shutil.which(binary, path=search_path)
+        if not exe:
+            return {"installed": False, "signed_in": False, "detail": f"{binary} not found", "login_command": login_cmd}
+        proc = subprocess.run([exe, *args], env=sub_env, capture_output=True, text=True, timeout=15)
+        detail = (proc.stdout.strip() or proc.stderr.strip() or f"exit {proc.returncode}").splitlines()[0]
+        return {
+            "installed": True,
+            "signed_in": proc.returncode == 0,
+            "detail": detail,
+            "login_command": login_cmd,
+        }
+
+    return {
+        "codex": probe(
+            "codex",
+            ["login", "status"],
+            'HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" codex login --device-auth',
+        ),
+        "antigravity": probe(
+            "agy",
+            ["login", "--status"],
+            'HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" agy login --no-browser',
+        ),
+    }
+
+
+def collect_status(
+    host_home: Path,
+    orca_home: Path,
+    user_data: Path,
+    root: Path | None = None,
+) -> dict:
+    root = repo_root() if root is None else root.resolve()
+    expected_links = {
+        ".agents/skills": str(root / "agent/common/skills"),
+        ".codex/AGENTS.md": str(root / "agent/common/rules/GLOBAL.md"),
+        ".gemini/AGENTS.md": str(root / "agent/common/rules/GLOBAL.md"),
+        ".codex/hooks": str(root / "agent/codex/hooks"),
+    }
+    for bin_name, rel_target in HELPER_BIN_LINKS:
+        expected_links[f".local/bin/{bin_name}"] = str(root / rel_target)
+
+    links_report = {}
+    for rel, expected in expected_links.items():
+        p = orca_home / rel
+        links_report[rel] = {
+            "ok": p.is_symlink() and os.readlink(p) == expected,
+            "target": os.readlink(p) if p.is_symlink() else None,
+        }
+
+    hooks_path = orca_home / ".codex/hooks.json"
+    hooks_data = json.loads(hooks_path.read_text(encoding="utf-8")) if hooks_path.exists() else {}
+    orca_events = sorted(
+        ev
+        for ev, groups in hooks_data.get("hooks", {}).items()
+        if any(ORCA_HOOK_MARKER in str(h.get("command", "")) for g in groups for h in g.get("hooks", []))
+    )
+    dev_events = sorted(
+        ev
+        for ev, groups in hooks_data.get("hooks", {}).items()
+        if any(ORCA_HOOK_MARKER not in str(h.get("command", "")) for g in groups for h in g.get("hooks", []))
+    )
+
+    cfg_path = orca_home / ".codex/config.toml"
+    cfg_parsed = tomllib.loads(cfg_path.read_text(encoding="utf-8")) if cfg_path.exists() else {}
+
+    orca_settings = None
+    runtime_error = None
+    try:
+        general = (orca_rpc_call(user_data, "settings.get")).get("settings") or {}
+        launch = (orca_rpc_call(user_data, "settings.getAgentLaunch")).get("settings") or {}
+        default_args = launch.get("agentDefaultArgs") or {}
+        agent_perm = launch.get("agentPermission") or {}
+        orca_settings = {
+            "agentDefaultSurface": general.get("agentDefaultSurface"),
+            "agentStatusHooksEnabled": general.get("agentStatusHooksEnabled"),
+            "nativeChatPermissionMode": general.get("nativeChatPermissionMode"),
+            "antigravityGoogleSignIn": general.get("antigravityGoogleSignIn"),
+            "permissionMode": launch.get("permissionMode"),
+            "agentPermissionDefault": agent_perm.get("default"),
+            "agentPermissionOverrides": agent_perm.get("overrides"),
+            "effectiveArgs": {
+                "codex": default_args.get("codex"),
+                "antigravity": default_args.get("antigravity"),
+            },
+        }
+    except Exception as exc:  # noqa: BLE001
+        runtime_error = str(exc)
+
+    return {
+        "host_home": str(host_home),
+        "orca_home": str(orca_home),
+        "user_data": str(user_data),
+        "links": links_report,
+        "codex_hooks": {
+            "exists": hooks_path.exists(),
+            "is_symlink": hooks_path.is_symlink(),
+            "orca_events": orca_events,
+            "dev_events": dev_events,
+            "duplicates": count_duplicate_hooks(hooks_data),
+        },
+        "codex_config": {
+            "exists": cfg_path.exists(),
+            "is_symlink": cfg_path.is_symlink(),
+            "approval_policy": cfg_parsed.get("approval_policy"),
+            "sandbox_mode": cfg_parsed.get("sandbox_mode"),
+            "features_hooks": (cfg_parsed.get("features") or {}).get("hooks"),
+            "features_multi_agent": (cfg_parsed.get("features") or {}).get("multi_agent"),
+        },
+        "orca_settings": orca_settings,
+        "runtime_error": runtime_error,
+        "auth": check_auth_status(host_home, orca_home),
+    }
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Configure Orca dedicated HOME for Codex and Antigravity.")
+    sub = parser.add_subparsers(dest="command")
+
+    p_apply = sub.add_parser("apply", help="Apply idempotent dedicated-HOME setup and Orca settings.")
+    p_apply.add_argument("--orca-bin", default=None, help="Path to orca-ide wrapper executable.")
+    p_apply.add_argument("--repo-root", default=None, help="Dotfiles checkout root for symlinks and hook templates.")
+    p_apply.add_argument("--skip-runtime", action="store_true", help="Skip live Orca runtime RPC and hooks sync.")
+    p_apply.add_argument("--json", action="store_true", help="Print JSON output.")
+
+    p_status = sub.add_parser("status", help="Inspect dedicated-HOME links, hooks, Orca settings, and auth status.")
+    p_status.add_argument("--orca-bin", default=None, help="Unused; accepted for CLI symmetry.")
+    p_status.add_argument("--repo-root", default=None, help="Dotfiles checkout root to validate symlinks against.")
+    p_status.add_argument("--json", action="store_true", help="Print JSON output.")
+
+    args = parser.parse_args(argv)
+    cmd = args.command or "apply"
+
+    host_home, orca_home, user_data = resolve_paths()
+    explicit_root = Path(args.repo_root) if getattr(args, "repo_root", None) else None
+    if cmd == "apply":
+        res = apply_setup(
+            host_home,
+            orca_home,
+            user_data,
+            orca_bin=getattr(args, "orca_bin", None),
+            skip_runtime=getattr(args, "skip_runtime", False),
+            root=explicit_root,
+        )
+        if getattr(args, "json", False):
+            print(json.dumps(res, indent=2, ensure_ascii=False))
+        else:
+            print(f"orca-agents-setup: configured {orca_home} (runtime_applied={res['runtime_applied']})")
+        return 0
+
+    report = collect_status(host_home, orca_home, user_data, root=explicit_root)
+    if getattr(args, "json", False):
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(f"orca_home: {report['orca_home']}")
+        print(f"codex_hooks: duplicates={report['codex_hooks']['duplicates']} dev={report['codex_hooks']['dev_events']}")
+        if report["orca_settings"]:
+            s = report["orca_settings"]
+            print(
+                f"orca_settings: surface={s['agentDefaultSurface']} perm={s['agentPermissionDefault']} "
+                f"codex_args={s['effectiveArgs']['codex']!r} antigravity_args={s['effectiveArgs']['antigravity']!r}"
+            )
+        for name, info in report["auth"].items():
+            print(f"auth.{name}: signed_in={info['signed_in']} ({info['detail']})")
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:  # noqa: BLE001
+        print(f"orca-agents-setup: {exc}", file=sys.stderr)
+        sys.exit(1)
