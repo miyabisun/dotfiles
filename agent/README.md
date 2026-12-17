@@ -14,7 +14,7 @@ agent/
 │   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
 └── orca/            # Dedicated HOME setup for headless Orca (Codex + Antigravity)
     ├── setup        # Idempotent installer & status check (`orca-agents-setup`)
-    └── README.md    # Modes, Manual permissions, auth/re-auth procedures
+    └── README.md    # Modes, permissions, auth/re-auth procedures
 ```
 
 `bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）。

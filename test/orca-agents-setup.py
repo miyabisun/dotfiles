@@ -68,8 +68,8 @@ def run_unit_tests(mod):
     updated2 = mod.update_codex_config_toml(updated1)
     assert updated1 == updated2, "update_codex_config_toml must be idempotent"
     parsed = tomllib.loads(updated1)
-    assert parsed["approval_policy"] == "on-request"
-    assert parsed["sandbox_mode"] == "read-only"
+    assert parsed["approval_policy"] == "never"
+    assert parsed["sandbox_mode"] == "danger-full-access"
     assert parsed["features"]["hooks"] is True
     assert parsed["features"]["multi_agent"] is True
     assert parsed["hooks"]["state"]["/tmp/orca/.codex/hooks.json:session_start:0:0"]["trusted_hash"] == "sha256:abc123"
@@ -203,10 +203,10 @@ def run_integration_test():
             "settings": {
                 "agentDefaultSurface": "terminal",
                 "agentStatusHooksEnabled": False,
-                "nativeChatPermissionMode": "full-access",
+                "nativeChatPermissionMode": "ask",
                 "antigravityGoogleSignIn": "auto",
             },
-            "agentPermissionDefault": "full-access",
+            "agentPermissionDefault": "ask",
             "agentDefaultEnv": {},
             "calls": [],
         }
@@ -327,11 +327,11 @@ def run_integration_test():
             assert os.readlink(orca_home / ".codex/hooks") == str(REPO / "agent/codex/hooks")
             assert os.readlink(orca_home / ".local/bin/agent-test") == str(REPO / "agent/common/bin/agent-test")
 
-            # Verify RPC applied Manual permission ('ask'), Terminal default, status hooks, and headless agy env.
-            assert rpc_state["agentPermissionDefault"] == "ask"
+            # Verify RPC applied full-access permission, Terminal default, status hooks, and headless agy env.
+            assert rpc_state["agentPermissionDefault"] == "full-access"
             assert rpc_state["settings"]["agentDefaultSurface"] == "terminal"
             assert rpc_state["settings"]["agentStatusHooksEnabled"] is True
-            assert rpc_state["settings"]["nativeChatPermissionMode"] == "ask"
+            assert rpc_state["settings"]["nativeChatPermissionMode"] == "full-access"
             assert rpc_state["agentDefaultEnv"]["antigravity"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
 
             # Verify bash and zsh rc/profile files all carry the managed block with file token storage.
@@ -374,11 +374,11 @@ def run_integration_test():
             status = json.loads(status_res.stdout)
             assert status["codex_hooks"]["is_symlink"] is False
             assert status["codex_hooks"]["duplicates"] == 0
-            assert status["orca_settings"]["agentPermissionDefault"] == "ask"
-            assert status["orca_settings"]["nativeChatPermissionMode"] == "ask"
+            assert status["orca_settings"]["agentPermissionDefault"] == "full-access"
+            assert status["orca_settings"]["nativeChatPermissionMode"] == "full-access"
             assert status["orca_settings"]["agentDefaultSurface"] == "terminal"
-            assert status["orca_settings"]["effectiveArgs"]["codex"] == "-a on-request -s read-only -c approvals_reviewer=user"
-            assert status["orca_settings"]["effectiveArgs"]["antigravity"] == ""
+            assert status["orca_settings"]["effectiveArgs"]["codex"] == "--dangerously-bypass-approvals-and-sandbox"
+            assert status["orca_settings"]["effectiveArgs"]["antigravity"] == "--dangerously-skip-permissions"
             assert status["orca_settings"]["effectiveEnv"]["antigravity"] == {
                 "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"
             }
@@ -386,6 +386,17 @@ def run_integration_test():
             assert status["auth"]["antigravity"]["signed_in"] is True
             assert "user@example.com" not in status_res.stdout
             assert "<email>" in status["auth"]["antigravity"]["detail"]
+
+            # Verify explicit --permission override switches both agent and chat permission modes.
+            subprocess.run(
+                [str(SETUP_PATH), "apply", "--orca-bin", str(orca_stub), "--permission", "ask"],
+                env=env,
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            assert rpc_state["agentPermissionDefault"] == "ask"
+            assert rpc_state["settings"]["nativeChatPermissionMode"] == "ask"
 
             # Verify collect_status captures missing runtime metadata in runtime_error without failing.
             missing_data = root / "missing-user-data"

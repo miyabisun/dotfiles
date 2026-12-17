@@ -18,18 +18,18 @@ Orca は専用 HOME（既定: `~/.local/share/orca-ide/home`、`ORCA_USER_DATA_P
 | `$ORCA_IDE_HOME/.local/bin/{agent-test,bump-tag,cd4a,review,sec,with-timeout,yomiyasu-lint}` | `dotfiles` へのリンク | 開発用コマンド |
 | `$ORCA_IDE_HOME/.bashrc` / `.profile` / `.zshrc` / `.zprofile` | `# DOTFILES_ORCA_START` 管理ブロック | `PATH`・`KNOWLEDGE_REPO`・`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` の設定 |
 | `$ORCA_IDE_HOME/.codex/hooks.json` | 通常ファイルへ冪等マージ | Orca の状態フック（先頭維持）と `agent-test` / `yomiyasu-lint` を重複なしで併存 |
-| `$ORCA_IDE_HOME/.codex/config.toml` | 通常ファイルへ冪等反映 | Orca の `hooks.state` を保持しつつ `approval_policy = "on-request"`、`sandbox_mode = "read-only"`、`[features].hooks = true` を設定 |
+| `$ORCA_IDE_HOME/.codex/config.toml` | 通常ファイルへ冪等反映 | Orca の `hooks.state` を保持しつつ `approval_policy = "never"`、`sandbox_mode = "danger-full-access"`、`[features].hooks = true` を既定設定 |
 
-## 起動モードと Manual 権限の実効引数
+## 起動モードと権限の実効引数
 
-`orca-agents-setup apply` は稼働中の Orca ランタイム（`orca-ide` v1.4.311 基準）へ設定を反映する。権限モードは `agentPermissionDefault = "ask"` と `nativeChatPermissionMode = "ask"` の Manual 承認にし、既定サーフェスは `agentDefaultSurface = "terminal"` とする。状態フックは `agentStatusHooksEnabled = true` として `orca-ide agent hooks on` を実行した直後に開発用 hook を再マージし、重複を防ぐ。あわせて Antigravity の起動環境変数に `agentDefaultEnv.antigravity.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1"` を設定し、デスクトップの Secret Service がないヘッドレス systemd 環境でも専用 HOME のファイル保存トークンを直接参照できるようにする。
+`orca-agents-setup apply` は稼働中の Orca ランタイム（`orca-ide` v1.4.311 基準）へ設定を反映する。権限モードは既定で `full-access`（`agentPermissionDefault = "full-access"`・`nativeChatPermissionMode = "full-access"`）とし、必要時は `--permission auto` または `--permission ask` で上書きできる。既定サーフェスは `agentDefaultSurface = "terminal"` とする。状態フックは `agentStatusHooksEnabled = true` として `orca-ide agent hooks on` を実行した直後に開発用 hook を再マージし、重複を防ぐ。あわせて Antigravity の起動環境変数に `agentDefaultEnv.antigravity.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1"` を設定し、デスクトップの Secret Service がないヘッドレス systemd 環境でも専用 HOME のファイル保存トークンを直接参照できるようにする。
 
 両エージェントの起動候補と実効引数は次の通り。
 
-| エージェント | 第一候補モード | 起動コマンド例 | Manual 権限時の実効引数 |
+| エージェント | 第一候補モード | 起動コマンド例 | `full-access` 時の実効引数 |
 |---|---|---|---|
-| Codex | Terminal + Agent status hooks | `orca-ide agent launch --agent codex --worktree <selector> --surface terminal --json` | `-a on-request -s read-only -c approvals_reviewer=user` |
-| Antigravity | Chat UI + ACP | `orca-ide agent launch --agent antigravity --worktree <selector> --surface chat --json` | `agy acp`（`--dangerously-skip-permissions` なし、ACP 権限は `default` / 毎回確認） |
+| Codex | Terminal + Agent status hooks | `orca-ide agent launch --agent codex --worktree <selector> --surface terminal --json` | `--dangerously-bypass-approvals-and-sandbox` |
+| Antigravity | Chat UI + ACP | `orca-ide agent launch --agent antigravity --worktree <selector> --surface chat --json` | `--dangerously-skip-permissions` |
 
 ## 適用と状態確認
 

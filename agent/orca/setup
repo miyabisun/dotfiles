@@ -34,11 +34,13 @@ HELPER_BIN_LINKS = (
 )
 
 CODEX_TOP_LEVEL_DEFAULTS = (
-    ("approval_policy", '"on-request"'),
-    ("sandbox_mode", '"read-only"'),
+    ("approval_policy", '"never"'),
+    ("sandbox_mode", '"danger-full-access"'),
     ("personality", '"pragmatic"'),
     ("web_search", '"live"'),
 )
+PERMISSION_CHOICES = ("full-access", "auto", "ask")
+DEFAULT_PERMISSION = "full-access"
 
 CODEX_REQUIRED_FEATURES = (
     ("hooks", "true"),
@@ -161,7 +163,7 @@ def count_duplicate_hooks(data: dict) -> int:
 
 
 def update_codex_config_toml(existing_text: str) -> str:
-    """Ensure safe manual defaults and [features] hooks=true while preserving all existing tables."""
+    """Ensure default top-level keys and [features] hooks=true while preserving all existing tables."""
     parsed = tomllib.loads(existing_text) if existing_text.strip() else {}
     lines = existing_text.splitlines()
 
@@ -396,6 +398,7 @@ def apply_setup(
     orca_bin: str | None = None,
     skip_runtime: bool = False,
     root: Path | None = None,
+    permission: str = DEFAULT_PERMISSION,
 ) -> dict:
     root = repo_root() if root is None else root.resolve()
     for d in (
@@ -427,7 +430,7 @@ def apply_setup(
 
     runtime_applied = False
     if not skip_runtime:
-        orca_rpc_call(user_data, "settings.mutateAgentLaunch", {"type": "permission", "choice": "ask"})
+        orca_rpc_call(user_data, "settings.mutateAgentLaunch", {"type": "permission", "choice": permission})
         orca_rpc_call(
             user_data,
             "settings.mutateAgentLaunch",
@@ -444,7 +447,7 @@ def apply_setup(
             {
                 "agentDefaultSurface": "terminal",
                 "agentStatusHooksEnabled": True,
-                "nativeChatPermissionMode": "ask",
+                "nativeChatPermissionMode": permission,
                 "antigravityGoogleSignIn": "auto",
             },
         )
@@ -628,6 +631,12 @@ def main(argv: list[str] | None = None) -> int:
     p_apply.add_argument("--orca-bin", default=None, help="Path to orca-ide wrapper executable.")
     p_apply.add_argument("--repo-root", default=None, help="Dotfiles checkout root for symlinks and hook templates.")
     p_apply.add_argument("--skip-runtime", action="store_true", help="Skip live Orca runtime RPC and hooks sync.")
+    p_apply.add_argument(
+        "--permission",
+        choices=PERMISSION_CHOICES,
+        default=DEFAULT_PERMISSION,
+        help="Orca agent and native chat permission mode (default: full-access).",
+    )
     p_apply.add_argument("--json", action="store_true", help="Print JSON output.")
 
     p_status = sub.add_parser("status", help="Inspect dedicated-HOME links, hooks, Orca settings, and auth status.")
@@ -648,6 +657,7 @@ def main(argv: list[str] | None = None) -> int:
             orca_bin=getattr(args, "orca_bin", None),
             skip_runtime=getattr(args, "skip_runtime", False),
             root=explicit_root,
+            permission=getattr(args, "permission", DEFAULT_PERMISSION),
         )
         if getattr(args, "json", False):
             print(json.dumps(res, indent=2, ensure_ascii=False))
