@@ -47,6 +47,10 @@ CODEX_REQUIRED_FEATURES = (
 
 TABLE_HEADER_RE = re.compile(r"^\s*(\[\[[^\]]+\]\]|\[[^\[\]]+\])\s*(?:#.*)?$")
 KEY_ASSIGN_RE = re.compile(r"^\s*([A-Za-z0-9_-]+)\s*=")
+EMAIL_RE = re.compile(r"\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b")
+SHELL_RC_FILES = (".bashrc", ".profile", ".zshrc", ".zprofile")
+RUNTIME_RPC_ERRORS = (OSError, RuntimeError, ValueError)
+SETUP_ERRORS = (OSError, RuntimeError, ValueError, subprocess.SubprocessError)
 
 
 def repo_root() -> Path:
@@ -250,6 +254,7 @@ def render_shell_env_block() -> str:
             'if [ -z "${KNOWLEDGE_REPO:-}" ] && [ -d "$_orca_host_home/projects/household/knowledge" ]; then',
             '  export KNOWLEDGE_REPO="$_orca_host_home/projects/household/knowledge"',
             'fi',
+            'export AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1',
             'unset _orca_host_home _orca_dir',
             'unset -f _orca_prepend_path',
             END_MARK,
@@ -413,7 +418,7 @@ def apply_setup(
         ensure_symlink(root / rel_target, orca_home / ".local/bin" / bin_name)
 
     block = render_shell_env_block()
-    for rc_name in (".bashrc", ".profile"):
+    for rc_name in SHELL_RC_FILES:
         rc_path = orca_home / rc_name
         existing_rc = rc_path.read_text(encoding="utf-8") if rc_path.exists() else ""
         atomic_write_text(rc_path, update_managed_block(existing_rc, block))
@@ -423,6 +428,16 @@ def apply_setup(
     runtime_applied = False
     if not skip_runtime:
         orca_rpc_call(user_data, "settings.mutateAgentLaunch", {"type": "permission", "choice": "ask"})
+        orca_rpc_call(
+            user_data,
+            "settings.mutateAgentLaunch",
+            {
+                "type": "environment-set",
+                "agent": "antigravity",
+                "name": "AGY_CLI_FORCE_FILE_TOKEN_STORAGE",
+                "value": "1",
+            },
+        )
         orca_rpc_call(
             user_data,
             "settings.update",
@@ -480,6 +495,7 @@ def check_auth_status(host_home: Path, orca_home: Path) -> dict:
         XDG_DATA_HOME=str(orca_home / ".local/share"),
         XDG_STATE_HOME=str(orca_home / ".local/state"),
         XDG_CACHE_HOME=str(orca_home / ".cache"),
+        AGY_CLI_FORCE_FILE_TOKEN_STORAGE="1",
         PATH=search_path,
     )
 
@@ -489,6 +505,7 @@ def check_auth_status(host_home: Path, orca_home: Path) -> dict:
             return {"installed": False, "signed_in": False, "detail": f"{binary} not found", "login_command": login_cmd}
         proc = subprocess.run([exe, *args], env=sub_env, capture_output=True, text=True, timeout=15)
         detail = (proc.stdout.strip() or proc.stderr.strip() or f"exit {proc.returncode}").splitlines()[0]
+        detail = EMAIL_RE.sub("<email>", detail)
         return {
             "installed": True,
             "signed_in": proc.returncode == 0,
@@ -505,7 +522,7 @@ def check_auth_status(host_home: Path, orca_home: Path) -> dict:
         "antigravity": probe(
             "agy",
             ["login", "--status"],
-            'HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" agy login --no-browser',
+            'HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser',
         ),
     }
 
@@ -556,6 +573,7 @@ def collect_status(
         general = (orca_rpc_call(user_data, "settings.get")).get("settings") or {}
         launch = (orca_rpc_call(user_data, "settings.getAgentLaunch")).get("settings") or {}
         default_args = launch.get("agentDefaultArgs") or {}
+        default_env = general.get("agentDefaultEnv") or {}
         agent_perm = launch.get("agentPermission") or {}
         orca_settings = {
             "agentDefaultSurface": general.get("agentDefaultSurface"),
@@ -569,8 +587,11 @@ def collect_status(
                 "codex": default_args.get("codex"),
                 "antigravity": default_args.get("antigravity"),
             },
+            "effectiveEnv": {
+                "antigravity": default_env.get("antigravity"),
+            },
         }
-    except Exception as exc:  # noqa: BLE001
+    except RUNTIME_RPC_ERRORS as exc:
         runtime_error = str(exc)
 
     return {
@@ -654,6 +675,6 @@ def main(argv: list[str] | None = None) -> int:
 if __name__ == "__main__":
     try:
         sys.exit(main())
-    except Exception as exc:  # noqa: BLE001
+    except SETUP_ERRORS as exc:
         print(f"orca-agents-setup: {exc}", file=sys.stderr)
         sys.exit(1)

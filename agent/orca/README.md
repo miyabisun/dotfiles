@@ -16,17 +16,13 @@ Orca は専用 HOME（既定: `~/.local/share/orca-ide/home`、`ORCA_USER_DATA_P
 | `$ORCA_IDE_HOME/.codex/AGENTS.md` / `.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` へのリンク | 共通規約 |
 | `$ORCA_IDE_HOME/.codex/hooks` | `agent/codex/hooks` へのリンク | Markdown lint 等の hook 本体 |
 | `$ORCA_IDE_HOME/.local/bin/{agent-test,bump-tag,cd4a,review,sec,with-timeout,yomiyasu-lint}` | `dotfiles` へのリンク | 開発用コマンド |
-| `$ORCA_IDE_HOME/.bashrc` / `.profile` | `# DOTFILES_ORCA_START` 管理ブロック | `PATH` と `KNOWLEDGE_REPO` の補完 |
+| `$ORCA_IDE_HOME/.bashrc` / `.profile` / `.zshrc` / `.zprofile` | `# DOTFILES_ORCA_START` 管理ブロック | `PATH`・`KNOWLEDGE_REPO`・`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` の設定 |
 | `$ORCA_IDE_HOME/.codex/hooks.json` | 通常ファイルへ冪等マージ | Orca の状態フック（先頭維持）と `agent-test` / `yomiyasu-lint` を重複なしで併存 |
 | `$ORCA_IDE_HOME/.codex/config.toml` | 通常ファイルへ冪等反映 | Orca の `hooks.state` を保持しつつ `approval_policy = "on-request"`、`sandbox_mode = "read-only"`、`[features].hooks = true` を設定 |
 
 ## 起動モードと Manual 権限の実効引数
 
-`orca-agents-setup apply` は稼働中の Orca ランタイムへ次を適用する（`orca-ide` v1.4.311 基準）。
-
-- 権限モード: `agentPermissionDefault = "ask"`、`nativeChatPermissionMode = "ask"`（Manual 承認）
-- 既定サーフェス: `agentDefaultSurface = "terminal"`
-- 状態フック: `agentStatusHooksEnabled = true`（`orca-ide agent hooks on` を実行し、その後に開発用 hook を再マージして重複を防ぐ）
+`orca-agents-setup apply` は稼働中の Orca ランタイム（`orca-ide` v1.4.311 基準）へ設定を反映する。権限モードは `agentPermissionDefault = "ask"` と `nativeChatPermissionMode = "ask"` の Manual 承認にし、既定サーフェスは `agentDefaultSurface = "terminal"` とする。状態フックは `agentStatusHooksEnabled = true` として `orca-ide agent hooks on` を実行した直後に開発用 hook を再マージし、重複を防ぐ。あわせて Antigravity の起動環境変数に `agentDefaultEnv.antigravity.AGY_CLI_FORCE_FILE_TOKEN_STORAGE = "1"` を設定し、デスクトップの Secret Service がないヘッドレス systemd 環境でも専用 HOME のファイル保存トークンを直接参照できるようにする。
 
 両エージェントの起動候補と実効引数は次の通り。
 
@@ -45,6 +41,7 @@ orca-ide agent list --json
 ```
 
 `orca-agents-setup apply` は何度再実行しても hook が重複せず、ホスト側の設定は不変のまま保たれる。
+開発用 hook を追加した直後の初回 Codex 起動時は、Codex 端末上で新規 hook の信頼確認が出るため `2. Trust all and continue` を選ぶ。
 
 ## 専用 HOME での認証・再認証・再試行
 
@@ -67,16 +64,16 @@ orca-ide account list --json
 
 ### Antigravity のログイン / 再認証
 
-ヘッドレス環境では `--no-browser` で認可フローを完了する。
+ヘッドレス環境では `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` と `--no-browser` を指定して認可フローを完了する。
 
 ```bash
-HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" agy login --no-browser
+HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --no-browser
 ```
 
 状態を確認するコマンド。
 
 ```bash
-HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" agy login --status
+HOME="${ORCA_IDE_HOME:-$HOME/.local/share/orca-ide/home}" AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1 agy login --status
 orca-ide account list --json
 ```
 
@@ -84,5 +81,5 @@ orca-ide account list --json
 
 1. `orca-agents-setup status --json` と `orca-ide account list --json` でどちらの認証が切れているか確認する。
 2. 該当する上のログインコマンドで専用 HOME へ再認証する。
-3. 必要なら `orca-agents-setup apply` を再実行し、`orca-ide agent hooks status` が `codex: installed` / `antigravity: installed` であることを確認する。
+3. `orca-agents-setup apply` を再実行し、`orca-ide agent hooks status` が `codex: installed` / `antigravity: installed` であること、および `orca-ide account list --json` の `antigravity` が `chatUsesAgy: true`・`chatAgySignedOut: false` であることを確認する（直前の未サインインキャッシュが残る場合は、数秒後に再実行するか `systemctl --user restart orca-ide.service` で更新する）。
 4. 対象リポジトリのワークツリーへ `orca-ide agent launch` をやり直し、`orca-ide agent list --json` で起動状態を確認する。

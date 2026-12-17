@@ -176,7 +176,15 @@ def run_integration_test():
         # Fake codex and agy binaries for non-secret auth status checks.
         (fake_bin / "codex").write_text("#!/bin/sh\necho 'Not logged in'\nexit 1\n")
         (fake_bin / "codex").chmod(0o755)
-        (fake_bin / "agy").write_text("#!/bin/sh\necho 'Error: not signed in' >&2\nexit 1\n")
+        (fake_bin / "agy").write_text(
+            "#!/bin/sh\n"
+            "if [ \"${AGY_CLI_FORCE_FILE_TOKEN_STORAGE:-}\" != '1' ]; then\n"
+            "  echo 'Error: missing AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1' >&2\n"
+            "  exit 1\n"
+            "fi\n"
+            "echo 'Signed in as user@example.com (Google OAuth).'\n"
+            "exit 0\n"
+        )
         (fake_bin / "agy").chmod(0o755)
 
         # Fake local orcad Unix socket server tracking settings RPC mutations.
@@ -199,6 +207,7 @@ def run_integration_test():
                 "antigravityGoogleSignIn": "auto",
             },
             "agentPermissionDefault": "full-access",
+            "agentDefaultEnv": {},
             "calls": [],
         }
         stop_event = threading.Event()
@@ -226,12 +235,24 @@ def run_integration_test():
                         if method == "settings.mutateAgentLaunch":
                             if params.get("type") == "permission":
                                 rpc_state["agentPermissionDefault"] = params["choice"]
+                            elif params.get("type") == "environment-set":
+                                env_map = rpc_state["agentDefaultEnv"].setdefault(params["agent"], {})
+                                env_map[params["name"]] = params["value"]
                             resp = {"id": req["id"], "ok": True, "result": {"settings": {}}}
                         elif method == "settings.update":
                             rpc_state["settings"].update(params)
                             resp = {"id": req["id"], "ok": True, "result": {"settings": rpc_state["settings"]}}
                         elif method == "settings.get":
-                            resp = {"id": req["id"], "ok": True, "result": {"settings": rpc_state["settings"]}}
+                            resp = {
+                                "id": req["id"],
+                                "ok": True,
+                                "result": {
+                                    "settings": {
+                                        **rpc_state["settings"],
+                                        "agentDefaultEnv": rpc_state["agentDefaultEnv"],
+                                    }
+                                },
+                            }
                         elif method == "settings.getAgentLaunch":
                             choice = rpc_state["agentPermissionDefault"]
                             codex_args = (
@@ -248,6 +269,9 @@ def run_integration_test():
                                         "permissionMode": "manual" if choice == "ask" else "yolo",
                                         "agentPermission": {"default": choice, "overrides": {}},
                                         "agentDefaultArgs": {"codex": codex_args, "antigravity": agy_args},
+                                        "environmentNames": {
+                                            k: sorted(v.keys()) for k, v in rpc_state["agentDefaultEnv"].items()
+                                        },
                                     }
                                 },
                             }
@@ -303,11 +327,17 @@ def run_integration_test():
             assert os.readlink(orca_home / ".codex/hooks") == str(REPO / "agent/codex/hooks")
             assert os.readlink(orca_home / ".local/bin/agent-test") == str(REPO / "agent/common/bin/agent-test")
 
-            # Verify RPC applied Manual permission ('ask'), Terminal default, and status hooks enabled.
+            # Verify RPC applied Manual permission ('ask'), Terminal default, status hooks, and headless agy env.
             assert rpc_state["agentPermissionDefault"] == "ask"
             assert rpc_state["settings"]["agentDefaultSurface"] == "terminal"
             assert rpc_state["settings"]["agentStatusHooksEnabled"] is True
             assert rpc_state["settings"]["nativeChatPermissionMode"] == "ask"
+            assert rpc_state["agentDefaultEnv"]["antigravity"]["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] == "1"
+
+            # Verify bash and zsh rc/profile files all carry the managed block with file token storage.
+            for rc_name in (".bashrc", ".profile", ".zshrc", ".zprofile"):
+                rc_text = (orca_home / rc_name).read_text(encoding="utf-8")
+                assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" in rc_text, rc_name
 
             # Verify every dotfiles dev hook in orca_home/.codex/hooks.json executes cleanly with HOME=orca_home.
             hooks_data = json.loads(orca_hooks_path.read_text())
@@ -349,8 +379,26 @@ def run_integration_test():
             assert status["orca_settings"]["agentDefaultSurface"] == "terminal"
             assert status["orca_settings"]["effectiveArgs"]["codex"] == "-a on-request -s read-only -c approvals_reviewer=user"
             assert status["orca_settings"]["effectiveArgs"]["antigravity"] == ""
+            assert status["orca_settings"]["effectiveEnv"]["antigravity"] == {
+                "AGY_CLI_FORCE_FILE_TOKEN_STORAGE": "1"
+            }
             assert status["auth"]["codex"]["signed_in"] is False
-            assert status["auth"]["antigravity"]["signed_in"] is False
+            assert status["auth"]["antigravity"]["signed_in"] is True
+            assert "user@example.com" not in status_res.stdout
+            assert "<email>" in status["auth"]["antigravity"]["detail"]
+
+            # Verify collect_status captures missing runtime metadata in runtime_error without failing.
+            missing_data = root / "missing-user-data"
+            missing_status = subprocess.run(
+                [str(SETUP_PATH), "status", "--json", "--repo-root", str(REPO)],
+                env=dict(env, ORCA_USER_DATA_PATH=str(missing_data)),
+                capture_output=True,
+                text=True,
+                check=True,
+            )
+            missing_parsed = json.loads(missing_status.stdout)
+            assert missing_parsed["orca_settings"] is None
+            assert missing_parsed["runtime_error"] is not None
         finally:
             stop_event.set()
             thread.join(timeout=2)
