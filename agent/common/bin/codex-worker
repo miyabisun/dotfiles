@@ -1,0 +1,183 @@
+#!/usr/bin/env python3
+"""Run Codex as a sandboxed, MCP-free implementation worker inside one worktree.
+
+Writes verbose logs to <result>.log; exit 0 means a valid structured report
+(either ready_for_review or blocked), NOT automatic parent approval.
+"""
+import argparse
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+def obj(**properties):
+    return dict(type="object", properties=properties, required=list(properties),
+                additionalProperties=False)
+
+
+def array(item):
+    return dict(type="array", items=item)
+
+
+STRING = dict(type="string")
+INTEGER = dict(type="integer")
+SCHEMA = obj(
+    status=dict(type="string", enum=["ready_for_review", "blocked"]),
+    summary=STRING,
+    changed_files=array(STRING),
+    commands_run=array(obj(command=STRING, exit_code=INTEGER, summary=STRING)),
+    artifact_paths=array(STRING),
+    unverified_or_risks=array(STRING),
+    blocker=STRING,
+)
+
+WORKER_PROMPT = """あなたは専用 worktree 内の実装専任ワーカーである。親エージェントの監督下で作業し、権限外の変更やゴールのすり替えを行ってはならない。
+厳守事項:
+- 渡された目的・方針・完了条件をすべて満たす。要件の矮小化、対になる操作や兄弟経路の省略、警告握りつぶし（#[allow] / @ts-ignore 等）、テストの削除・水増しを禁止する。
+- git commit・git push・git merge・bump-tag・task-server 更新・$KNOWLEDGE_REPO への書き込みは一切行わない（すべて親エージェントが一次情報検品後に行う）。
+- 副作用のないロジックは TDD（失敗テスト → 最小実装 → 整理）で進め、変更した責務の標準検証コマンドを worktree 内で実行する。UI/3D 変更がある場合は指示された出力先へ検品画像を保存する。
+- オフライン環境・不足ツール・未決の製品判断・権限不足で完了できない場合は、推測で誤魔化したり嘘の成功を報告せず、status="blocked" と具体的な blocker を返して止まる。
+- 完了報告は指定 JSON スキーマの事実のみを返す。別提案や雑談で話を逸らさない。
+"""
+
+
+def validate(value, schema):
+    """Validate the closed JSON schema subset used by codex-worker."""
+    types = dict(object=dict, array=list, string=str, integer=int, boolean=bool)
+    if type(value) is not types[schema["type"]]:
+        raise ValueError("result has incorrect field type")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError("result has invalid enum value")
+    if schema["type"] == "object":
+        if set(value) != set(schema["required"]):
+            raise ValueError("result has missing or unexpected fields")
+        for key, child in schema["properties"].items():
+            validate(value[key], child)
+    if schema["type"] == "array":
+        for item in value:
+            validate(item, schema["items"])
+
+
+def forbidden_roots():
+    roots = []
+    env_knowledge = os.environ.get("KNOWLEDGE_REPO", "").strip()
+    if env_knowledge:
+        roots.append(Path(env_knowledge).expanduser().resolve())
+    default_knowledge = Path.home() / "projects/household/knowledge"
+    roots.append(default_knowledge.resolve())
+    return roots
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, f"codex-worker: {message}\n")
+
+
+def main():
+    parser = Parser(description=__doc__)
+    parser.add_argument("dir", type=Path, help="Assigned worktree directory")
+    parser.add_argument("--result", required=True, type=Path, help="Output JSON path")
+    parser.add_argument("--add-dir", dest="add_dirs", action="append", default=[], type=Path,
+                        help="Additional writable directory (repeatable, e.g. /tmp/task-<id>)")
+    parser.add_argument("--model", default=os.environ.get("CODEX_WORKER_MODEL", "gpt-6.3-astra"))
+    parser.add_argument("--effort", default=os.environ.get("CODEX_WORKER_EFFORT", "high"))
+    parser.add_argument("--timeout", default="1800", help="Timeout in seconds (default: %(default)s)")
+    args = parser.parse_args()
+
+    if not args.dir.is_dir():
+        parser.error(f"not a directory: {args.dir}")
+    if not args.result.parent.is_dir() or args.result.is_dir():
+        parser.error(f"invalid result path: {args.result}")
+    if not re.fullmatch(r"[1-9][0-9]*", args.timeout):
+        parser.error("--timeout must be positive integer seconds")
+    if not args.model.strip() or not args.effort.strip():
+        parser.error("--model and --effort must be non-empty")
+
+    worktree = args.dir.resolve()
+    extra_dirs = []
+    for extra in args.add_dirs:
+        if not extra.is_dir():
+            parser.error(f"not a directory: {extra}")
+        extra_dirs.append(extra.resolve())
+
+    blocked_roots = forbidden_roots()
+    for target in (worktree, *extra_dirs):
+        for forbidden in blocked_roots:
+            if is_within(target, forbidden):
+                parser.error(f"refusing writable access inside forbidden knowledge repo: {target}")
+
+    # Never let a previous successful report survive a new execution failure.
+    args.result.unlink(missing_ok=True)
+    executable = shutil.which(os.environ.get("CODEX_WORKER_CODEX", "codex"))
+    runner = Path(__file__).resolve().with_name("with-timeout")
+    if not executable or not os.access(runner, os.X_OK):
+        print("codex-worker: codex or with-timeout not found", file=sys.stderr)
+        return 127
+
+    with tempfile.TemporaryDirectory(prefix="codex-worker-") as tmp:
+        schema = Path(tmp) / "schema.json"
+        schema.write_text(json.dumps(SCHEMA))
+        prompt = (WORKER_PROMPT + "\n対象タスク・依頼:\n").encode() + sys.stdin.buffer.read()
+        command = [
+            str(runner), args.timeout, executable, "exec",
+            "--strict-config", "--ignore-user-config", "--ephemeral",
+            "-C", str(worktree),
+            "-m", args.model,
+            "-c", f'model_reasoning_effort="{args.effort}"',
+            "-c", 'approval_policy="never"',
+            "-c", "sandbox_workspace_write.network_access=false",
+            "-s", "workspace-write",
+            "--color", "never",
+            "--output-schema", str(schema),
+            "-o", str(args.result),
+        ]
+        for extra in extra_dirs:
+            command.extend(["--add-dir", str(extra)])
+        command.append("-")
+
+        log_path = Path(str(args.result) + ".log")
+        with log_path.open("wb") as log:
+            status = subprocess.run(command, input=prompt, stdout=log, stderr=log).returncode
+
+        try:
+            if status:
+                raise ValueError(f"execution failed (exit {status})")
+            report = json.loads(args.result.read_text())
+            validate(report, SCHEMA)
+            has_blocker = bool(report["blocker"].strip())
+            if report["status"] == "blocked" and not has_blocker:
+                raise ValueError("blocked status requires a non-empty blocker reason")
+            if report["status"] == "ready_for_review" and has_blocker:
+                raise ValueError("ready_for_review contradicts non-empty blocker")
+        except (ValueError, OSError) as error:
+            args.result.unlink(missing_ok=True)
+            print(f"codex-worker: {error}; log: {log_path}", file=sys.stderr)
+            with log_path.open("rb") as log:
+                log.seek(max(0, log_path.stat().st_size - 1600))
+                print(log.read().decode(errors="replace"), file=sys.stderr)
+            return status if status > 0 else 1
+
+        print(f"codex-worker: {report['status']}; result: {args.result}; log: {log_path}",
+              file=sys.stderr)
+        return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as error:
+        print(f"codex-worker: {error}", file=sys.stderr)
+        sys.exit(1)

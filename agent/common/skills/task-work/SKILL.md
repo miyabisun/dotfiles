@@ -1,43 +1,73 @@
 ---
 name: task-work
 description: >-
-  task-server の ready タスクを完走する。「〇〇のタスクを全て片付けて」「タスクを全てこなして」「task-server のタスクを消化して」など、
-  対象プロジェクトまたは全体のタスクを一括処理するときに使う。親が実装を 1 件ずつ新しいサブエージェントに任せ、最後に依頼全体が完了したか確かめる。単発の開発依頼には使わない。
+  開発・不具合修正・リファクタリング・機能削減の依頼を既定で task-server へ自動起票して完走し、
+  既存の ready タスクの一括消化も担う。実行ルートは「Neon一括（self サブエージェント）」と
+  「拘束Astra（codex-worker）」の 2 系統から選べる。相談・調査のみや「タスクだけ作って」では着工せず、
+  「タスク化せずそのまま直して」と明示された場合のみ deliver へ直行する。
 ---
 
 # task-work
 
-task-server（MCP: `task_list` / `task_get` / `task_search` / `task_create` / `task_move` / `task_append`）上のタスクを成果まで完走する。
+ユーザーの開発依頼（自動起票→実行）および `task-server`（MCP: `task_list` / `task_get` / `task_search` / `task_create` / `task_move` / `task_append`）上の `ready` タスクを成果まで完走する。
 実行依頼は commit・push・merge と、リリース対象 repo でのまとめ `bump-tag patch` までを含む。
+
+## 入口と対象範囲の確定
+
+1. **通常の開発依頼（自動起票 → 今回分だけ実行）**:
+   - ユーザーから実装・修正・リファクタリング・機能削減の依頼、または相談後の着手合意を受けたら、まず [task-creator](../task-creator/SKILL.md) で目的・方針・観測可能な完了条件を `status: "ready"` で起票する（依頼が複数の独立作業なら分割起票する）。
+   - 実行対象は **今回起票したタスク ID のみ**に限定し、同じ repo に前から残っている無関係な `ready` タスクは勝手に巻き込まない。
+   - 相談・調査・質問だけ、または「タスクだけ作って」「draft で」の依頼では着工しない。「タスク化せずそのまま直して」と明示された場合だけ [deliver](../deliver/SKILL.md) へ直行する。
+2. **既存タスクの一括消化**:
+   - 「〇〇のタスクを全て片付けて」「タスクを全てこなして」「task-server のタスクを消化して」などでは、発言の `project` / `tag` を使う（未命名 pane なら [herdr-pane](../herdr-pane/SKILL.md) で命名しておくと次回から省略できる）。
+   - 省略時はいきなり全プロジェクトへ広げず、① [herdr-pane](../herdr-pane/SKILL.md) の現在名 → ② 直前の会話文脈 → ③ 現在の `cwd` の順に `task_list(ready_only=true)` の `project` / `tag` と照合する。一意に絞れなければ番号付き候補を返して選んでもらう（「全プロジェクト」「全体」と明示されたときだけ全体対象にする）。
+   - `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）のタスクと人の手が必要な作業は今回の対象から外し、最後に報告する。
+
+## 実行ルートの選択（`Neon一括` / `拘束Astra`）
+
+各タスクは次の 2 ルートから 1 つを選んで実行し、着手時に選んだルートを 1 行で明示する。
+
+- **`Neon一括`**: 親が毎回新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。外部ダウンロード・環境導入・他ホスト SSH（`homeserver` / `studio`）・ネットワークが必要な作業に適する。
+- **`拘束Astra`**: 親（Neon）が専用 worktree を用意し、MCP 無し・オフライン・worktree 内限定・JSON 出力強制の `~/.local/bin/codex-worker`（GPT-6.3-Astra）にコード編集とテスト実行だけを任せる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
+
+**優先順**:
+1. ユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）
+2. タスクのタグ（`worker:neon` / `worker:astra`）
+3. 省略時の既定: 親が Antigravity（Neon）かつローカル完結の実装で `~/.local/bin/codex-worker` が使える場合は `拘束Astra`、ネットワーク・他ホスト操作（`homeserver` / `studio` / 環境導入等）が前提のタスクや `codex-worker` 非利用時は `Neon一括` を選ぶ。
 
 ## 統括・検品モード（親エージェント）
 
-親が依頼全体を担当し、各タスクの検品・統合・リリースと、統合後の動作確認を行う。実装はサブエージェントに任せ、同一 repo での競合を避けるため 1 件ずつ進める。
+親が依頼全体を担当し、各タスクの検品・統合・リリースと、統合後の実物確認を行う。同一 repo での競合を避けるため 1 件ずつ進める。
 
-1. **対象範囲の確定**:
-   - 発言に `project` / `tag` があればそれを使う（未命名 pane なら [herdr-pane](../herdr-pane/SKILL.md) で命名しておくと次回から省略できる）。
-   - 省略時はいきなり全プロジェクトへ広げず、① [herdr-pane](../herdr-pane/SKILL.md) の現在名 → ② 直前の会話文脈 → ③ 現在の `cwd` の順に `task_list(ready_only=true)` の `project` / `tag` と照合する。一意に絞れなければ番号付き候補を返して選んでもらう（「全プロジェクト」「全体」と明示されたときだけ全体対象にする）。
-   - `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）のタスクと人の手が必要な作業は今回の対象から外し、最後に報告する。
-2. **タスクの割り当て（1 件ずつ新規サブエージェント）**:
-   - 同一 repo のタスクを優先度順に並べ、毎回**新規のサブエージェント**（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）を起動して次の依頼を渡す（密接不可分な極小タスクのみ 1 人へまとめてよい）。
-   - 渡す指示: `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
-3. **Merge 前の一次情報検品（Pre-Merge Gate）**:
-   - サブエージェント完了後、自己申告を鵜呑みにせず、親が一次情報で検品する。
-     - `task_get` で元の目的・方針・完了条件を照合する。
-     - worktree の `git diff <default>...<branch>` と `git status` を確認し、要件の矮小化・対操作や兄弟経路の漏れ・警告抑制・トートロジーテスト・残骸が無いか見る。
-     - UI 変更がある場合は、サブエージェントが残した実描画スクリーンショットを親自身も直接目視し、[design-context](../design-context/SKILL.md) の視覚 Red Flags が無いか確認する。
-4. **合否判定と統合**:
-   - **不合格**: 既定ブランチへは統合せず、具体的な欠陥箇所と修正条件を書いたプロンプトで新規サブエージェントに同じ worktree ブランチを直させる。同じ欠陥で 2 回連続不合格なら無限ループを止め、worktree を片付けて `task_append(..., status="blocked")` に理由と再開条件を残す。
-   - **合格**: [git](../git/SKILL.md) の merge 手順で既定ブランチへ fast-forward 統合・push し、worktree と `/tmp/task-<id>*` の一時証跡を片付け、`task_append(id, text="## 結果\n- commit: <sha>\n- 検証: <コマンドと結果>", status="done", expected_status="wip")` で閉じる。
-5. **Repo 単位のまとめ Release**:
-   - 対象 repo の `ready` タスクがすべて統合された時点で、リリース対象 repo（バイナリ・Docker image 等）かつ新規 commit があれば、既定ブランチで [bump-tag](../bump-tag/SKILL.md)（既定 `patch`、タスクに `release:minor` 等があればその水準）を **1 回だけ**実行し、CI 完了と公開成果物を確認する。
-6. 対象の `ready` がなくなるまで手順 2〜5 を繰り返す。最後に親が [deliver](../deliver/SKILL.md) に従って統合後の実物を元の依頼と照らし合わせる。必要な修正があればタスクにして手順 2 に戻る。
-7. 完了したタスク（ID・commit・release・検品で直した不具合）を短く報告する。まだ終わっていない作業があれば、内容と理由も伝える。
+1. **タスクの割り当て（ルート別）**:
+   - **`Neon一括` の場合**:
+     - 新規サブエージェントへ次の指示を渡す（密接不可分な極小タスクのみ 1 人へまとめてよい）:
+       `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。再起票・merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI/3D 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
+   - **`拘束Astra` の場合**:
+     - 親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。
+     - 親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。
+     - タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。
+     - `worker-result.json` が `status: "blocked"` を返した場合、オフライン・外部依存・他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
+2. **Merge 前の一次情報検品（Pre-Merge Gate）**:
+   - どちらのルートでもワーカーの自己申告を鵜呑みにせず、親が一次情報で検品する。
+     - `task_get` で元の目的・方針・完了条件を 1 項目ずつ照合する。
+     - worktree の `git status` と生の差分（`Neon一括` は `git diff <default>...<branch>`、`拘束Astra` は `git diff` と未追跡ファイル）を確認し、要件の矮小化・ゴールずらし・対操作や兄弟経路の漏れ・警告抑制・トートロジーテスト・残骸が無いか見る。
+     - `拘束Astra` では、親が worktree 内で対象 repo の標準検証コマンド（`agent-test` 導入環境なら `agent-test run -- <検証コマンド>`）を実行または直接確認する。
+     - UI や 3D 造形など見た目が関わる変更では、`/tmp/task-<id>/` に残した実描画画像を親自身が見本と並べて目視し、[design-context](../design-context/SKILL.md) の視覚 Red Flags や造形の破綻が無いか確認する。
+3. **合否判定と統合**:
+   - **不合格**: 既定ブランチへは統合せず、具体的な欠陥箇所と修正条件を書いた指示で同じ worktree ブランチを直させる（`Neon一括` は新規サブエージェント、`拘束Astra` は同じ worktree で `codex-worker` 再実行）。同じ欠陥で 2 回連続不合格なら無限ループを止め、worktree を片付けて `task_append(..., status="blocked")` に理由と再開条件を残す。
+   - **合格**:
+     - `拘束Astra` の場合は親が worktree の差分を [git](../git/SKILL.md) に従って `task/<id>` へ commit する。
+     - [git](../git/SKILL.md) の merge 手順で既定ブランチへ fast-forward 統合・push し、worktree と `/tmp/task-<id>*` の一時証跡を片付け、`task_append(id, text="## 結果\n- route: <Neon一括|拘束Astra>\n- commit: <sha>\n- 検証: <コマンドと結果>", status="done", expected_status="wip")` で閉じる。
+4. **Repo 単位のまとめ Release**:
+   - 対象 repo の今回分タスクがすべて統合された時点で、リリース対象 repo（バイナリ・Docker image 等）かつ新規 commit があれば、既定ブランチで [bump-tag](../bump-tag/SKILL.md)（既定 `patch`、タスクに `release:minor` 等があればその水準）を **1 回だけ**実行し、CI 完了と公開成果物を確認する。
+5. 対象タスクがすべて片付くまで手順 1〜4 を繰り返す。最後に親が [deliver](../deliver/SKILL.md) に従って統合後の実物を元の依頼と照らし合わせる。必要な修正があればタスクにして手順 1 に戻る。
+6. 完了したタスク（ID・ルート・commit・release・検品で直した不具合）を短く報告する。まだ終わっていない作業があれば、内容と理由も伝える。
 
-## 1 件実装モード（サブエージェント / worker）
+## 1 件実装モード（`Neon一括` のサブエージェント / worker）
 
 1. `task_get` で対象タスクを読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら終了して親へ返す）。
 2. 対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（例: `/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）を作る。他者の作業ツリーや未 commit 変更には触れない。
-3. worktree 内で [deliver](../deliver/SKILL.md) に従い、既存コード調査・設計・TDD・検証ゲート・実物確認を行い、`task/<id>` ブランチへ commit する。
-   - UI 変更の実描画画像は親が検品できるよう `/tmp/task-<id>/` に保存し、それ以外の一時ファイルや起動プロセスは停止・削除する（`depot` へは入れない）。
-4. **既定ブランチへの merge・`bump-tag`・`done` 更新は行わず**、worktree パス・ブランチ名・commit SHA・実行した検証コマンドと結果・（UI 時は画像パス）・判断不能事項を親へ返す。
+3. worktree 内で [deliver](../deliver/SKILL.md) に従い、既存コード調査・設計・TDD・検証ゲート・実物確認を行い、`task/<id>` ブランチへ commit する（再起票や再委譲は行わない）。
+   - UI・3D 変更の実描画画像は親が検品できるよう `/tmp/task-<id>/` に保存し、それ以外の一時ファイルや起動プロセスは停止・削除する（`depot` へは入れない）。
+4. **既定ブランチへの merge・`bump-tag`・`done` 更新は行わず**、worktree パス・ブランチ名・commit SHA・実行した検証コマンドと結果・（画像がある時はパス）・判断不能事項を親へ返す。
