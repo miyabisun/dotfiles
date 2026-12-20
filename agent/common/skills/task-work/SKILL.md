@@ -28,12 +28,14 @@ description: >-
 各タスクは次の 2 ルートから 1 つを選んで実行し、着手時に選んだルートを 1 行で明示する。
 
 - **`Neon一括`**: 親が毎回新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。外部ダウンロード・環境導入・他ホスト SSH（`homeserver` / `studio`）・ネットワークが必要な作業に適する。
-- **`拘束Astra`**: 親（Neon）が専用 worktree を用意し、MCP 無し・オフライン・worktree 内限定・JSON 出力強制の `~/.local/bin/codex-worker`（GPT-6.3-Astra）にコード編集とテスト実行だけを任せる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
+- **`拘束Astra`**: 親（Neon）が専用 worktree を用意し、MCP 無し・オフライン・worktree 内限定・JSON 出力強制の `~/.local/bin/codex-worker`（GPT-6.3-Astra）にコード編集・検証・静的コード監査を任せる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
 
 **優先順**:
 1. ユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）
 2. タスクのタグ（`worker:neon` / `worker:astra`）
-3. 省略時の既定: 親が Antigravity（Neon）かつローカル完結の実装で `~/.local/bin/codex-worker` が使える場合は `拘束Astra`、ネットワーク・他ホスト操作（`homeserver` / `studio` / 環境導入等）が前提のタスクや `codex-worker` 非利用時は `Neon一括` を選ぶ。
+3. 指定がない場合
+   - 実ブラウザ E2E が中心の UI タスクや、ネットワーク・他ホスト操作・環境導入が前提のタスクは最初から `Neon一括` を選ぶ。
+   - 上記に該当せずローカルで完結する実装は、親が Antigravity（Neon）かつ `~/.local/bin/codex-worker` が使える場合に `拘束Astra`、それ以外は `Neon一括` を選ぶ。
 
 ## 統括・検品モード（親エージェント）
 
@@ -46,14 +48,19 @@ description: >-
    - **`拘束Astra` の場合**:
      - 親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。
      - 親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。
+     - サンドボックスではオフラインでも loopback bind（`127.0.0.1:0`）が `PermissionDenied` になることがある。ローカルモック HTTP などで bind が必要なら、Astra にはユニットテスト・静的解析までを任せ、失敗や未実行の検証と理由を報告させる。
      - タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。
      - `worker-result.json` が `status: "blocked"` を返した場合、オフライン・外部依存・他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
 2. **Merge 前の一次情報検品（Pre-Merge Gate）**:
    - どちらのルートでもワーカーの自己申告を鵜呑みにせず、親が一次情報で検品する。
      - `task_get` で元の目的・方針・完了条件を 1 項目ずつ照合する。
      - worktree の `git status` と生の差分（`Neon一括` は `git diff <default>...<branch>`、`拘束Astra` は `git diff` と未追跡ファイル）を確認し、要件の矮小化・ゴールずらし・対操作や兄弟経路の漏れ・警告抑制・トートロジーテスト・残骸が無いか見る。
-     - `拘束Astra` では、親が worktree 内で対象 repo の標準検証コマンド（`agent-test` 導入環境なら `agent-test run -- <検証コマンド>`）を実行または直接確認する。
+     - `拘束Astra` では、親が worktree 内で対象 repo の標準検証コマンド（`agent-test` 導入環境なら `agent-test run -- <検証コマンド>`）を実行または直接確認する。loopback bind が必要な結合テスト・実ブラウザ E2E は、権限不足で `blocked` になった場合も親が同じ worktree の同じ差分で全件実行し、通過を確認する。
      - UI や 3D 造形など見た目が関わる変更では、`/tmp/task-<id>/` に残した実描画画像を親自身が見本と並べて目視し、[design-context](../design-context/SKILL.md) の視覚 Red Flags や造形の破綻が無いか確認する。
+   - `拘束Astra` でクロスチェックするときは、ファイルを変更せずに仕様・実コード・テストを行単位で照合し、既存の不具合や構造上の矛盾を探すよう指示する。親はクロスチェックの指摘と実装差分を次の観点で検品する。
+     - 今回の変更で実際に起きる不具合や矛盾を指摘していれば採用する。基盤全般の強化・網羅的な調査・機能追加が依頼の範囲を超える場合は完了条件に加えず、必要なら別タスクにする。
+     - タスクや仕様に転記する前、または実装を採用する前に、独自の言い換えや過度な略語を既存コード・UI・会話の用語に戻す。
+     - 外部実機の挙動を上流ソースから推測した指摘は、採用前に親が実機に導入済みのバージョンで確かめる。
 3. **合否判定と統合**:
    - **不合格**: 既定ブランチへは統合せず、具体的な欠陥箇所と修正条件を書いた指示で同じ worktree ブランチを直させる（`Neon一括` は新規サブエージェント、`拘束Astra` は同じ worktree で `codex-worker` 再実行）。同じ欠陥で 2 回連続不合格なら無限ループを止め、worktree を片付けて `task_append(..., status="blocked")` に理由と再開条件を残す。
    - **合格**:
