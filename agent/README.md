@@ -37,9 +37,9 @@ agent/
 
 ## 共有規約・記憶・MCP・レビュー
 
-- **共有規約・スキル**: `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。
-- **共有メモリ**: 全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。
-- **委譲とレビュー**: 別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、オフライン隔離 worktree 上の実装委譲は `~/.local/bin/codex-worker`（MCP 無し・`workspace-write`・JSON 出力強制）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy）を使う。
+共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。
+
+別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、オフライン隔離 worktree 上の実装委譲は `~/.local/bin/codex-worker`（MCP 無し・`workspace-write`・JSON 出力強制）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
 
 ### MCP サーバーの管理
 
@@ -47,35 +47,34 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 
 ## 開発スキル構成と品質フロー
 
-開発の入口は [deliver](common/skills/deliver/SKILL.md) に一本化し、余分な中継スキルを挟まず **「既存コード調査 → 構造設計 → TDD → 決定論検証・実物観測 → 反証検品と配達」** の 5 段階で完走する。
+開発の入口は [deliver](common/skills/deliver/SKILL.md) に一本化し、余分な中継スキルを挟まず「既存コード調査 → 構造設計 → TDD → 決定論的な検証と実物確認 → 反証検品と配達」の 5 段階で完走する。
 
-- **中核と配達**:
-  - [deliver](common/skills/deliver/SKILL.md) — 開発・修正・リファクタリング・機能削減を一貫して完走する中核プロトコル
-  - [git](common/skills/git/SKILL.md) — 1 行英語 Conventional Commits、feature branch の rebase、既定ブランチへの fast-forward merge と worktree 片付け
-  - [bump-tag](common/skills/bump-tag/SKILL.md) — `~/.local/bin/bump-tag` による決定論的な SemVer 更新・tag・push と Release CI 完了確認
-- **タスク運用**:
-  - [task-creator](common/skills/task-creator/SKILL.md) — 対象コード確認のうえ、観測可能な完了条件を持つタスクを `task-server` へ登録する
-  - [task-work](common/skills/task-work/SKILL.md) — 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。実行ルートは `Neon一括`（新規 `self` サブエージェント）と `拘束Astra`（`codex-worker`）の 2 系統から選べ、**親が merge 前に一次情報（diff・テスト・実描画画像）を検品**してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る
-  - [herdr-pane](common/skills/herdr-pane/SKILL.md) — 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定
-- **UI 設計・環境別実装と実測**:
-  - [design-context](common/skills/design-context/SKILL.md) — 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合
-  - [frontend-design](common/skills/frontend-design/SKILL.md) — Web UI 実装、3 層テスト（単体 / `happy-dom` / `chrome-headless-shell` 単一ブラウザ）、横溢れ等の数値実測
-  - [desktop-ui](common/skills/desktop-ui/SKILL.md) — 純 Rust + GPUI デスクトップ UI 実装と、試験窓＋実レンダラー描画 PNG の二層実測
-  - [android-ui](common/skills/android-ui/SKILL.md) — Kotlin Android UI・通知・外部起動の実装と emulator / 実機実測
-- **専門エンジニアリング（必要時のみ遅延読込）**:
-  - [source-verify](common/skills/source-verify/SKILL.md) — 依存の正確なバージョン特定と一次公式資料の裏付け
-  - [security-harden](common/skills/security-harden/SKILL.md) — 公開範囲に応じた信頼境界・入力・認可・LLM 出力境界の防御
-  - [debugging](common/skills/debugging/SKILL.md) — 証拠保全・再現・層切り分け・最小再現・根本修正
-  - [perf-optimize](common/skills/perf-optimize/SKILL.md) — `cd4a` / `--release` / `EXPLAIN QUERY PLAN` による前後同条件計測ベースの改善
-  - [chrome-devtools](common/skills/chrome-devtools/SKILL.md) — `cd4a` CLI による対話的 DOM・CSS・a11y・性能・Heap snapshot 調査
-  - [visitor-docs](common/skills/visitor-docs/SKILL.md) — 訪問者向け `README.md` の整備と `yomiyasu-lint` 確認
+| 分類 | スキル | 役割 |
+|---|---|---|
+| 中核と配達 | [deliver](common/skills/deliver/SKILL.md) | 開発・修正・リファクタリング・機能削減を一貫して完走し、実物検品基準（3D・生成メディアの近接並列比較とパラメータ飽和検査を含む）と独立クリーンコンテキスト反証検品を定める中核プロトコル |
+| 中核と配達 | [git](common/skills/git/SKILL.md) | 1 行英語 Conventional Commits、feature branch の rebase、既定ブランチへの fast-forward merge と worktree 片付け |
+| 中核と配達 | [bump-tag](common/skills/bump-tag/SKILL.md) | `~/.local/bin/bump-tag` による決定論的な SemVer 更新・tag・push と Release CI 完了確認 |
+| タスク運用 | [task-creator](common/skills/task-creator/SKILL.md) | 対象コード確認のうえ、手続き確認に留まらず成果物の中身を縛る観測可能な完了条件を持つタスクを `task-server` へ登録する |
+| タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。`Neon一括`（新規 `self` サブエージェント）と `拘束Astra`（`codex-worker`）から選べ、親が merge 前に中核コード全読・テスト・生メトリクス・基準素材との近接並列比較・`deliver` §5.2 の独立反証検品を通して具体的な検品証跡を記録してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る |
+| タスク運用 | [herdr-pane](common/skills/herdr-pane/SKILL.md) | 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定 |
+| UI 設計と実測 | [design-context](common/skills/design-context/SKILL.md) | 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合 |
+| UI 設計と実測 | [frontend-design](common/skills/frontend-design/SKILL.md) | Web UI 実装、3 層テスト（単体 / `happy-dom` / `chrome-headless-shell` 単一ブラウザ）、横溢れ等の数値実測 |
+| UI 設計と実測 | [desktop-ui](common/skills/desktop-ui/SKILL.md) | 純 Rust + GPUI デスクトップ UI 実装と、試験窓＋実レンダラー描画 PNG の二層実測 |
+| UI 設計と実測 | [android-ui](common/skills/android-ui/SKILL.md) | Kotlin Android UI・通知・外部起動の実装と emulator / 実機実測 |
+| 専門領域（必要時のみ遅延読込） | [source-verify](common/skills/source-verify/SKILL.md) | 依存の正確なバージョン特定と一次公式資料の裏付け |
+| 専門領域（必要時のみ遅延読込） | [security-harden](common/skills/security-harden/SKILL.md) | 公開範囲に応じた信頼境界・入力・認可・LLM 出力境界の防御 |
+| 専門領域（必要時のみ遅延読込） | [debugging](common/skills/debugging/SKILL.md) | 証拠保全・再現・層切り分け・最小再現・根本修正 |
+| 専門領域（必要時のみ遅延読込） | [perf-optimize](common/skills/perf-optimize/SKILL.md) | `cd4a` / `--release` / `EXPLAIN QUERY PLAN` による前後同条件計測ベースの改善 |
+| 専門領域（必要時のみ遅延読込） | [chrome-devtools](common/skills/chrome-devtools/SKILL.md) | `cd4a` CLI による対話的 DOM・CSS・a11y・性能・Heap snapshot 調査 |
+| 専門領域（必要時のみ遅延読込） | [visitor-docs](common/skills/visitor-docs/SKILL.md) | 訪問者向け `README.md` の整備と `yomiyasu-lint` 確認 |
 
 ## 実行環境・常駐サービス連携
 
-- [report](common/skills/report/SKILL.md) は調査や検証の結果をスマホで読める Markdown にまとめ、Report Server で共有する。設定や測定値は YAML、図を含む資料は単独の HTML にできる。
-- **完了通知**: `~/.local/bin/emit-turn-end.sh` が同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。
-- **agent-talk**: ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon（配備は `miyabisun/home-server` の `systemd/agent-talk/`）。受信側の扱いは [agent-talk](common/skills/agent-talk/SKILL.md)。
-- **GPU と成果物**: `studio` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md)。
+[report](common/skills/report/SKILL.md) は調査や検証の結果をスマホで読める Markdown にまとめ、Report Server で共有する。設定や測定値は YAML、図を含む資料は単独の HTML にできる。
+
+完了通知は `~/.local/bin/emit-turn-end.sh` が担い、同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon である `agent-talk`（配備は `miyabisun/home-server` の `systemd/agent-talk/`）の受信処理は [agent-talk](common/skills/agent-talk/SKILL.md) が扱う。
+
+`studio` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成で稼働する。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md) で扱う。
 
 ## テスト確認（`agent-test`）
 
@@ -87,7 +86,7 @@ Codex の `~/.codex/hooks.json`（PreToolUse / Stop）へ `agent-test hook` を�
 
 ## 新しい agent tool を足す
 
-1. `agent/<tool>/` を作り、`agent/common/skills` と `agent/common/rules/GLOBAL.md` をリンクする（写しは作らない）
-2. machine-local 設定はテンプレートから `local_config` で seed し、`config-merge` の対象表へ足す
-3. `bin/install` と `bin/install-apps` に配線し、`test/` に隔離 HOME のテストを追加する
-4. `review --from` と `herdr-worker` の runtime 名を合わせる
+1. `agent/<tool>/` を作り、`agent/common/skills` と `agent/common/rules/GLOBAL.md` をリンクする（写しは作らない）。
+2. machine-local 設定はテンプレートから `local_config` で seed し、`config-merge` の対象表へ足す。
+3. `bin/install` と `bin/install-apps` に配線し、`test/` に隔離 HOME のテストを追加する。
+4. `review --from` と `herdr-worker` の runtime 名を合わせる。

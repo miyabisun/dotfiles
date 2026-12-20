@@ -43,11 +43,11 @@ sys.exit(int(os.environ.get('STATUS', '0')))
         self.stub.chmod(0o755)
         self.env = dict(os.environ, REVIEW_CODEX=str(self.stub), REVIEW_AGY=str(self.stub), CAPTURE=str(self.capture))
 
-    def run_review(self, kind="implementation", reply=None, **env):
+    def run_review(self, kind="implementation", reply=None, extra_args=(), stdin="依頼\n$HOME `literal`\n", **env):
         self.env.update(env, REPLY=json.dumps(PASS if reply is None else reply))
         return subprocess.run([str(REVIEW), str(self.root), "--from", self.caller, "--kind", kind,
-                               "--result", str(self.result), "--timeout", "1"], input="依頼\n$HOME `literal`\n",
-                              text=True, capture_output=True, env=self.env)
+                               "--result", str(self.result), "--timeout", "1", *extra_args],
+                              input=stdin, text=True, capture_output=True, env=self.env)
 
     def test_modes_and_quiet_logs(self):
         for kind, reply in [("planning", PASS), ("implementation", PASS), ("recheck", RECHECK)]:
@@ -66,11 +66,14 @@ sys.exit(int(os.environ.get('STATUS', '0')))
         run = self.run_review()
         self.assertEqual(run.returncode, 0, run.stderr)
         capture = json.loads(self.capture.read_text())
+        self.assertIn("3D造形", capture["prompt"])
+        self.assertIn("クランプ飽和", capture["prompt"])
         args = capture["args"]
         if self.backend == "agy":
             self.assertEqual(capture["cwd"], str(self.root))
             self.assertIn("--sandbox", args)
             self.assertIn("--disable-slash-commands", args)
+            self.assertNotIn("-i", args)
             self.assertEqual(args[args.index("--effort")+1], "high")
             self.assertEqual(args[args.index("--output-format")+1], "json")
         else:
@@ -81,6 +84,48 @@ sys.exit(int(os.environ.get('STATUS', '0')))
             for override in ('model_reasoning_effort="high"', 'approval_policy="never"',
                              'features.fast_mode=true', 'service_tier="fast"'):
                 self.assertIn(override, args)
+
+    def test_multiple_images_attach_and_deduplicate_dirs(self):
+        shots_a = self.root / "shots-a"
+        shots_b = self.root / "shots-b"
+        shots_a.mkdir()
+        shots_b.mkdir()
+        img1 = shots_a / "head-closeup.png"
+        img2 = shots_a / "torso-closeup.png"
+        img3 = shots_b / "baseline-compare.png"
+        for img in (img1, img2, img3):
+            img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        alias = self.root / "head-link.png"
+        alias.symlink_to(img1)
+
+        self.env["REPLY"] = json.dumps(PASS)
+        run = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(self.result), "--timeout", "1",
+             "--image", "head-closeup.png", "--image", "./head-closeup.png",
+             "--image", str(img2), "--image", str(alias),
+             "--image", "../shots-b/baseline-compare.png"],
+            input="task without trailing newline",
+            text=True, capture_output=True, cwd=shots_a, env=self.env,
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        capture = json.loads(self.capture.read_text())
+        args = capture["args"]
+        expected_images = [str(img1.resolve()), str(img2.resolve()), str(img3.resolve())]
+
+        if self.backend == "codex":
+            attached = [args[idx + 1] for idx, val in enumerate(args[:-1]) if val == "-i"]
+            self.assertEqual(attached, expected_images)
+            self.assertEqual(args[-1], "-")
+            self.assertNotIn("--add-dir", args)
+        else:
+            self.assertNotIn("-i", args)
+            added_dirs = [args[idx + 1] for idx, val in enumerate(args[:-1]) if val == "--add-dir"]
+            self.assertEqual(added_dirs, [str(shots_a.resolve()), str(shots_b.resolve())])
+
+        tail = "".join(f"- {path}\n" for path in expected_images)
+        self.assertTrue(capture["prompt"].endswith(tail), capture["prompt"])
+        self.assertIn("task without trailing newline\n", capture["prompt"])
 
     def test_codex_workspace_write_and_agy_sandbox_guard(self):
         self.env["REPLY"] = json.dumps(PASS)
@@ -96,6 +141,26 @@ sys.exit(int(os.environ.get('STATUS', '0')))
             self.assertEqual(run.returncode, 2)
 
     def test_usage_errors_reject_before_spawning_backend(self):
+        valid_img = self.root / "valid.png"
+        valid_img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        img_dir = self.root / "img-dir"
+        img_dir.mkdir()
+        broken_link = self.root / "broken.png"
+        broken_link.symlink_to(self.root / "nonexistent.png")
+        fifo_img = self.root / "pipe.png"
+        os.mkfifo(fifo_img)
+        image_bad_cases = [
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result),
+             "--image", str(self.root / "missing.png")],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result),
+             "--image", str(img_dir)],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result),
+             "--image", str(broken_link)],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result),
+             "--image", str(fifo_img)],
+            [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result),
+             "--image", str(valid_img), "--image", str(img_dir)],
+        ]
         bad_cases = [
             [str(self.root), "--from", self.caller, "--result", str(self.result)],
             [str(self.root), "--from", self.caller, "--kind", "implementation"],
@@ -103,6 +168,7 @@ sys.exit(int(os.environ.get('STATUS', '0')))
             [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.root / "missing/out.json")],
             [str(self.root), "--from", self.caller, "--kind", "implementation", "--result", str(self.result), "--timeout", "0"],
             [str(self.root), "--from", self.caller, "--schema", str(self.stub), "--result", str(self.result)],
+            *image_bad_cases,
         ]
         for argv in bad_cases:
             with self.subTest(argv=argv):
@@ -111,6 +177,8 @@ sys.exit(int(os.environ.get('STATUS', '0')))
                                      capture_output=True, env=self.env)
                 self.assertEqual(run.returncode, 2)
                 self.assertEqual(run.stdout, "")
+                if argv in image_bad_cases:
+                    self.assertIn("not a file", run.stderr)
                 self.assertFalse(self.capture.exists())
 
     def test_changes_required_is_valid_result(self):
