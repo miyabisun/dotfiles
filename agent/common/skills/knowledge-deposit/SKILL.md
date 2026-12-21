@@ -18,7 +18,7 @@ description: >-
 
 ## 権限境界（`readonly` / `write`）
 
-既定の `readonly` 経路（`knowledge-guard`・`codex-worker`・`review`）では `bwrap` により `$KNOWLEDGE_REPO` がカーネルの読み取り専用（`EROFS`）に固定され、SSH 鍵と `SSH_AUTH_SOCK` も隔離される。ワーカー実行中に見つけた教訓や地雷は結果報告へ返し、親エージェントが反映する。
+既定の `readonly` 経路（`knowledge-guard`・`codex-worker`・`review`）では `bwrap` により `$KNOWLEDGE_REPO` がカーネルの読み取り専用（`EROFS`）に固定され、SSH 鍵・`SSH_AUTH_SOCK`・age 鍵・`secrets`・トークン等の資格情報も隔離される。ワーカー実行中に見つけた教訓や地雷は結果報告へ返し、親エージェントが反映する。
 
 `$KNOWLEDGE_REPO` の編集・lint・commit・push は、親エージェントが明示的な `write` 経路（`knowledge-guard --mode write -- <command>` または非隔離の親セッション）で行う。
 

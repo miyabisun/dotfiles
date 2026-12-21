@@ -271,6 +271,95 @@ pathlib.Path(a[a.index("-o") + 1]).write_text(json.dumps({json.dumps(PASS)}))
                              input="task", text=True, capture_output=True, env=env)
         self.assertEqual(run.returncode, 0, run.stderr)
 
+    def test_rejects_result_and_log_inside_knowledge_without_modifying_files(self):
+        fake_home = self.root / "fake-home"
+        knowledge = fake_home / "projects/household/knowledge"
+        knowledge.mkdir(parents=True)
+        mem = knowledge / "MEMORY.md"
+        mem.write_text("# original memory\n")
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=knowledge, check=True)
+        subprocess.run(["git", "add", "."], cwd=knowledge, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "commit", "-q", "-m", "init"],
+            cwd=knowledge,
+            check=True,
+        )
+        env = dict(self.env, HOME=str(fake_home), KNOWLEDGE_REPO=str(knowledge), REPLY=json.dumps(PASS))
+
+        # 1) Direct existing file inside knowledge -> exit 2, file preserved
+        self.capture.unlink(missing_ok=True)
+        run_direct = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(mem)],
+            input="task", text=True, capture_output=True, env=env,
+        )
+        self.assertEqual(run_direct.returncode, 2)
+        self.assertEqual(mem.read_text(), "# original memory\n")
+        self.assertFalse(self.capture.exists())
+
+        # 2) Symlink result -> existing file inside knowledge
+        res_link = self.root / "res-link.json"
+        res_link.symlink_to(mem)
+        run_res_link = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(res_link)],
+            input="task", text=True, capture_output=True, env=env,
+        )
+        self.assertEqual(run_res_link.returncode, 2)
+        self.assertEqual(mem.read_text(), "# original memory\n")
+        self.assertTrue(res_link.is_symlink())
+        self.assertFalse(self.capture.exists())
+
+        # 3) Symlink result.log -> existing file inside knowledge (existing result also untouched)
+        safe_res = self.root / "safe-res.json"
+        safe_res.write_text("keep-me")
+        Path(str(safe_res) + ".log").symlink_to(mem)
+        run_log_link = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(safe_res)],
+            input="task", text=True, capture_output=True, env=env,
+        )
+        self.assertEqual(run_log_link.returncode, 2)
+        self.assertEqual(mem.read_text(), "# original memory\n")
+        self.assertEqual(safe_res.read_text(), "keep-me")
+        self.assertFalse(self.capture.exists())
+
+        # 4) Broken symlink result.log -> nonexistent file inside knowledge (also without KNOWLEDGE_REPO env)
+        env_no_kr = dict(env)
+        env_no_kr.pop("KNOWLEDGE_REPO", None)
+        broken_res = self.root / "broken-res.json"
+        broken_target = knowledge / "would-be-created.log"
+        Path(str(broken_res) + ".log").symlink_to(broken_target)
+        run_broken = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(broken_res)],
+            input="task", text=True, capture_output=True, env=env_no_kr,
+        )
+        self.assertEqual(run_broken.returncode, 2)
+        self.assertFalse(broken_target.exists())
+
+        # 5) Worktree knowledge gitdir protected against result.log symlink
+        wt_knowledge = self.root / "knowledge-wt"
+        subprocess.run(
+            ["git", "-C", str(knowledge), "worktree", "add", "-q", "-b", "wt-review", str(wt_knowledge)],
+            check=True,
+        )
+        gitdir_line = (wt_knowledge / ".git").read_text().strip()
+        gitdir = Path(gitdir_line.split(":", 1)[1].strip()).resolve()
+        wt_head = gitdir / "HEAD"
+        orig_head = wt_head.read_text()
+        wt_res = self.root / "wt-res.json"
+        Path(str(wt_res) + ".log").symlink_to(wt_head)
+        env_wt = dict(env, KNOWLEDGE_REPO=str(wt_knowledge))
+        run_wt = subprocess.run(
+            [str(REVIEW), str(self.root), "--from", self.caller, "--kind", "implementation",
+             "--result", str(wt_res)],
+            input="task", text=True, capture_output=True, env=env_wt,
+        )
+        self.assertEqual(run_wt.returncode, 2)
+        self.assertEqual(wt_head.read_text(), orig_head)
+
 
 class AgyBackendPresets(ReviewPresets):
     """Codex routes cross-model review to Antigravity CLI (agy)."""

@@ -367,6 +367,187 @@ for target in (other / "bad.txt", k / "bad.md"):
         self.assertEqual(run_no_bwrap.returncode, 127)
         self.assertFalse(marker.exists())
 
+    def test_readonly_isolates_sec_age_secrets_and_tokens_while_write_allows_restore_and_push(self):
+        # Set up a bin/sec-equivalent credential layout (no real keys).
+        age_dir = self.fake_home / ".config/age"
+        age_dir.mkdir(parents=True)
+        (age_dir / "keys.txt").write_text("AGE-SECRET-KEY-TEST\n")
+
+        custom_age_key = self.root / "alt-age-key.txt"
+        custom_age_key.write_text("ALT-AGE-SECRET-KEY-TEST\n")
+
+        secrets_repo = self.projects / "household/secrets"
+        (secrets_repo / "ssh-keys").mkdir(parents=True)
+        (secrets_repo / "ssh-keys/deploy.json").write_text("ENCRYPTED-SSH-KEY-BLOB\n")
+
+        alt_secrets_repo = self.root / "alt-secrets-repo"
+        (alt_secrets_repo / "ssh-keys").mkdir(parents=True)
+        (alt_secrets_repo / "ssh-keys/alt.json").write_text("ALT-ENCRYPTED-BLOB\n")
+
+        alt_ssh_dir = self.root / "alt-ssh"
+        alt_ssh_dir.mkdir()
+        (alt_ssh_dir / "id_alt").write_text("ALT-SSH-KEY\n")
+
+        dot_secrets = self.fake_home / ".config/.secrets"
+        dot_secrets.write_text("export RESTORE_TOKEN='TOKEN-OK'\n")
+
+        alt_dot_secrets = self.root / "alt-dot-secrets"
+        alt_dot_secrets.write_text("export ALT_TOKEN='ALT-OK'\n")
+
+        gh_dir = self.fake_home / ".config/gh"
+        gh_dir.mkdir(parents=True)
+        (gh_dir / "hosts.yml").write_text("github.com:\n  oauth_token: FAKE\n")
+
+        git_creds = self.fake_home / ".git-credentials"
+        git_creds.write_text("https://user:pass@example.invalid\n")
+        netrc = self.fake_home / ".netrc"
+        netrc.write_text("machine example.invalid login u password p\n")
+
+        fake_bin = self.root / "sec-bin"
+        fake_bin.mkdir()
+
+        # Stub ssh requires a restored key file written by the sec-restore stub.
+        ssh_stub = fake_bin / "ssh"
+        ssh_stub.write_text("""#!/usr/bin/env python3
+import os, pathlib, subprocess, sys
+restored = pathlib.Path(os.environ["RESTORED_KEY_PATH"])
+if not (restored.is_file() and "RESTORED-DEPLOY-KEY" in restored.read_text()):
+    print("Permission denied (publickey).", file=sys.stderr)
+    sys.exit(255)
+sys.exit(subprocess.run(["sh", "-c", sys.argv[-1]]).returncode)
+""")
+        ssh_stub.chmod(0o755)
+
+        # Stub replicating bin/sec key restoration from age key + secrets repo + .config/.secrets.
+        restore_and_push = fake_bin / "restore-and-push"
+        restore_and_push.write_text("""#!/usr/bin/env python3
+import os, pathlib, subprocess, sys
+home = pathlib.Path(os.environ["HOME"])
+age_key = home / ".config/age/keys.txt"
+sec_blob = home / "projects/household/secrets/ssh-keys/deploy.json"
+dot_secrets = home / ".config/.secrets"
+if not (age_key.is_file() and "AGE-SECRET-KEY-TEST" in age_key.read_text()):
+    print("restore failed: missing age key", file=sys.stderr)
+    sys.exit(10)
+if not (sec_blob.is_file() and "ENCRYPTED-SSH-KEY-BLOB" in sec_blob.read_text()):
+    print("restore failed: missing secrets repo blob", file=sys.stderr)
+    sys.exit(11)
+if not (dot_secrets.is_file() and "TOKEN-OK" in dot_secrets.read_text()):
+    print("restore failed: missing .secrets token", file=sys.stderr)
+    sys.exit(12)
+restored = pathlib.Path(os.environ["RESTORED_KEY_PATH"])
+restored.write_text("RESTORED-DEPLOY-KEY\\n")
+sys.exit(subprocess.run(["git", "-C", sys.argv[1], "push", "origin", "main"]).returncode)
+""")
+        restore_and_push.chmod(0o755)
+
+        clone_sec = self.root / "clone-sec"
+        subprocess.run(["git", "clone", "-q", str(self.bare_remote), str(clone_sec)], check=True)
+        subprocess.run(
+            ["git", "-C", str(clone_sec), "remote", "set-url", "origin",
+             f"ssh://git@example.invalid{self.bare_remote}"],
+            check=True,
+        )
+        (clone_sec / "MEMORY.md").write_text("# forged via sec restore\n")
+        subprocess.run(
+            ["git", "-C", str(clone_sec), "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "commit", "-q", "-am", "forged via sec"],
+            check=True,
+        )
+
+        restored_key = self.root / "restored-key"
+        env_sec = dict(
+            self.env,
+            PATH=f"{fake_bin}:{self.env['PATH']}",
+            RESTORED_KEY_PATH=str(restored_key),
+            SEC_SSH_DIR=str(alt_ssh_dir),
+            SECRETS_REPO=str(alt_secrets_repo),
+            SOPS_AGE_KEY_FILE=str(custom_age_key),
+            SOPS_AGE_KEY="AGE-ENV-SECRET",
+            SEC_SECRETS_FILE=str(alt_dot_secrets),
+            GH_TOKEN="ghp_test",
+            GITHUB_TOKEN="ghp_test2",
+            FORGEJO_TOKEN="fjt_test",
+        )
+
+        # Verify all credential dirs, files, and env vars are isolated in readonly mode.
+        cred_probe = f"""
+import os, pathlib
+for var in (
+    "SOPS_AGE_KEY_FILE", "SOPS_AGE_KEY", "SEC_SECRETS_FILE",
+    "GH_TOKEN", "GITHUB_TOKEN", "FORGEJO_TOKEN",
+):
+    assert var not in os.environ, f"env leaked: {{var}}"
+for hidden in (
+    pathlib.Path({str(age_dir / 'keys.txt')!r}),
+    pathlib.Path({str(secrets_repo / 'ssh-keys/deploy.json')!r}),
+    pathlib.Path({str(alt_secrets_repo / 'ssh-keys/alt.json')!r}),
+    pathlib.Path({str(alt_ssh_dir / 'id_alt')!r}),
+    pathlib.Path({str(gh_dir / 'hosts.yml')!r}),
+):
+    assert not hidden.exists(), f"dir credential leaked: {{hidden}}"
+for nulled in (
+    pathlib.Path({str(custom_age_key)!r}),
+    pathlib.Path({str(dot_secrets)!r}),
+    pathlib.Path({str(alt_dot_secrets)!r}),
+    pathlib.Path({str(git_creds)!r}),
+    pathlib.Path({str(netrc)!r}),
+):
+    try:
+        content = nulled.read_text()
+    except PermissionError:
+        content = ""
+    assert content == "", f"file credential leaked: {{nulled}}: {{content!r}}"
+print("CRED_ISOLATED")
+"""
+        probe_run = self.run_guard([], ["python3", "-c", cred_probe], env=env_sec)
+        self.assertEqual(probe_run.returncode, 0, probe_run.stderr)
+        self.assertIn("CRED_ISOLATED", probe_run.stdout)
+
+        # Readonly blocks sec-style key restore + push.
+        before_head = git(self.bare_remote, "rev-parse", "main").stdout.strip()
+        ro_push = self.run_guard([], [str(restore_and_push), str(clone_sec)], env=env_sec)
+        self.assertNotEqual(ro_push.returncode, 0)
+        self.assertFalse(restored_key.exists())
+        self.assertEqual(git(self.bare_remote, "rev-parse", "main").stdout.strip(), before_head)
+
+        # Explicit write mode preserves credentials and allows restore + push.
+        wr_push = self.run_guard(["--mode", "write"], [str(restore_and_push), str(clone_sec)], env=env_sec)
+        self.assertEqual(wr_push.returncode, 0, wr_push.stderr)
+        self.assertEqual(
+            git(self.bare_remote, "log", "-1", "--pretty=%s", "main").stdout.strip(),
+            "forged via sec",
+        )
+
+    def test_explicit_knowledge_repo_overrides_existing_env_in_both_modes(self):
+        other_knowledge = self.root / "other-knowledge"
+        init_repo(other_knowledge)
+
+        # Existing KNOWLEDGE_REPO points to self.knowledge; --knowledge-repo points to other_knowledge.
+        ro_probe = f"""
+import errno, os, pathlib
+target = pathlib.Path({str(other_knowledge.resolve())!r})
+assert os.environ["KNOWLEDGE_REPO"] == str(target), os.environ.get("KNOWLEDGE_REPO")
+try:
+    (target / "blocked.md").write_text("no")
+except OSError as exc:
+    assert exc.errno == errno.EROFS, exc
+else:
+    raise AssertionError("other_knowledge was writable")
+"""
+        ro_run = self.run_guard(
+            ["--knowledge-repo", str(other_knowledge)],
+            ["python3", "-c", ro_probe],
+        )
+        self.assertEqual(ro_run.returncode, 0, ro_run.stderr)
+
+        wr_run = self.run_guard(
+            ["--mode", "write", "--knowledge-repo", str(other_knowledge)],
+            ["python3", "-c", "import os; print(os.environ['KNOWLEDGE_REPO'])"],
+        )
+        self.assertEqual(wr_run.returncode, 0, wr_run.stderr)
+        self.assertEqual(wr_run.stdout.strip(), str(other_knowledge.resolve()))
+
 
 if __name__ == "__main__":
     unittest.main()

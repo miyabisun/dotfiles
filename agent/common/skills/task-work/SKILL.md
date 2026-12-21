@@ -34,7 +34,7 @@ description: >-
 
 `Neon一括` では、親が毎回新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。外部ダウンロード・環境導入・他ホスト SSH（`homeserver` / `studio`）・ネットワークが必要な作業に適する。
 
-`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH 鍵と `SSH_AUTH_SOCK` を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（GPT-6.3-Astra）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で MCP 参照、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
+`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（GPT-6.3-Astra）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
 
 ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）・`$KNOWLEDGE_REPO` 更新など worktree 外の永続変更が前提のタスクは `Neon一括` を選び、それ以外のローカル完結タスク（3D 造形・UI 実画面 E2E を含む）は親が Antigravity かつ `~/.local/bin/codex-worker` が使える場合に `拘束Astra`、それ以外は `Neon一括` を選ぶ。
 
@@ -48,7 +48,7 @@ description: >-
 
 `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。再起票・merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI/3D 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
 
-`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。参照画像や検品対象画像を渡すときは `--image <FILE>` を繰り返し指定し、LAN 上の MCP 参照が必要なタスクだけ `--allow-mcp`（オフライン固定が必要なら `--offline`）を付ける。`worker-result.json` が `status: "blocked"` を返した場合、外部環境導入や他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
+`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。参照画像や検品対象画像を渡すときは `--image <FILE>` を繰り返し指定し、LAN 上の読み取り専用 MCP 参照が必要なタスクだけ `--allow-mcp`（オフライン固定が必要なら `--offline`）を付ける。`worker-result.json` が `status: "blocked"` を返した場合、外部環境導入や他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
 
 ### 2. Merge 前の一次情報検品（Pre-Merge Gate）
 

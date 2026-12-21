@@ -236,6 +236,42 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         self.assertTrue(capture["prompt"].endswith(f"- {img1.resolve()}\n- {img2.resolve()}\n"))
 
     def test_offline_and_allow_mcp_options_preserve_codex_config(self):
+        self.codex_config.write_text('''model = "gpt-6.3-astra"
+
+[mcp_servers.task_server]
+url = "http://homeserver/task"
+required = true
+
+[mcp_servers.home_dock]
+url = "http://homeserver/dock"
+disabled_tools = ["dock_service"]
+
+[mcp_servers.orca_server]
+url = "http://homeserver/orca"
+enabled_tools = ["printers", "queue_add", "plate_save"]
+
+[mcp_servers.label_server]
+url = "http://homeserver/label"
+disabled_tools = ["label_fonts", "label_preview"]
+
+[mcp_servers.todo_list]
+url = "http://homeserver/todo"
+enabled = false
+
+[mcp_servers.synthv_server]
+url = "http://homeserver/synthv"
+required = true
+
+[mcp_servers.obscura]
+command = "obscura"
+required = true
+
+[mcp_servers.unknown_server]
+url = "http://homeserver/unknown"
+
+[mcp_servers."custom.server"]
+url = "http://homeserver/custom"
+''')
         before_sha = hashlib.sha256(self.codex_config.read_bytes()).hexdigest()
 
         run_offline = self.run_worker("--offline")
@@ -255,8 +291,37 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         self.assertEqual(args_mcp[args_mcp.index("-s") + 1], "workspace-write")
         self.assertIn("sandbox_workspace_write.network_access=true", args_mcp)
 
+        overrides = [args_mcp[i + 1] for i, v in enumerate(args_mcp[:-1]) if v == "-c"]
+        self.assertIn(
+            'mcp_servers.task_server.enabled_tools=["task_get", "task_list", "task_search"]',
+            overrides,
+        )
+        self.assertIn('mcp_servers.home_dock.enabled_tools=["dock_servers"]', overrides)
+        self.assertIn('mcp_servers.orca_server.enabled_tools=["printers"]', overrides)
+        self.assertIn("mcp_servers.label_server.enabled=false", overrides)
+        self.assertIn("mcp_servers.todo_list.enabled=false", overrides)
+        self.assertIn("mcp_servers.synthv_server.enabled=false", overrides)
+        self.assertIn("mcp_servers.obscura.enabled=false", overrides)
+        self.assertIn("mcp_servers.unknown_server.enabled=false", overrides)
+        self.assertIn('mcp_servers."custom.server".enabled=false', overrides)
+
         after_sha = hashlib.sha256(self.codex_config.read_bytes()).hexdigest()
         self.assertEqual(before_sha, after_sha)
+
+        # Missing config.toml still works safely under --allow-mcp.
+        empty_codex_home = self.root / "empty-codex-home"
+        empty_codex_home.mkdir()
+        run_no_cfg = self.run_worker("--allow-mcp", CODEX_HOME=str(empty_codex_home))
+        self.assertEqual(run_no_cfg.returncode, 0, run_no_cfg.stderr)
+
+        # Broken config.toml fails closed before spawning codex.
+        bad_codex_home = self.root / "bad-codex-home"
+        bad_codex_home.mkdir()
+        (bad_codex_home / "config.toml").write_text("not valid [toml\n")
+        self.capture.unlink(missing_ok=True)
+        run_bad_cfg = self.run_worker("--allow-mcp", CODEX_HOME=str(bad_codex_home))
+        self.assertEqual(run_bad_cfg.returncode, 2)
+        self.assertFalse(self.capture.exists())
 
     def test_blocked_status_is_valid_result(self):
         run = self.run_worker(reply=BLOCKED)
@@ -305,6 +370,77 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         )
         self.assertEqual(run_unset.returncode, 2)
         self.assertFalse(self.capture.exists())
+
+    def test_rejects_result_and_log_symlinks_to_knowledge_without_modifying_files(self):
+        target_mem = self.knowledge / "MEMORY.md"
+        original_mem = target_mem.read_text()
+
+        # 1) Direct existing file inside knowledge
+        run_direct = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(target_mem)],
+            input="task", text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(run_direct.returncode, 2)
+        self.assertEqual(target_mem.read_text(), original_mem)
+
+        # 2) Symlink result -> existing knowledge file
+        res_link = self.artifacts / "res-link.json"
+        res_link.symlink_to(target_mem)
+        self.capture.unlink(missing_ok=True)
+        run_res_link = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(res_link)],
+            input="task", text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(run_res_link.returncode, 2)
+        self.assertEqual(target_mem.read_text(), original_mem)
+        self.assertTrue(res_link.is_symlink())
+        self.assertFalse(self.capture.exists())
+
+        # 3) Symlink result.log -> existing knowledge file (keep both result and target intact)
+        safe_res = self.artifacts / "safe-res.json"
+        safe_res.write_text("keep-existing-result")
+        log_link = Path(str(safe_res) + ".log")
+        log_link.symlink_to(target_mem)
+        self.capture.unlink(missing_ok=True)
+        run_log_link = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(safe_res)],
+            input="task", text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(run_log_link.returncode, 2)
+        self.assertEqual(target_mem.read_text(), original_mem)
+        self.assertEqual(safe_res.read_text(), "keep-existing-result")
+        self.assertFalse(self.capture.exists())
+
+        # 4) Broken symlink result.log -> nonexistent file inside knowledge
+        broken_res = self.artifacts / "broken-log-res.json"
+        broken_target = self.knowledge / "never-created.log"
+        Path(str(broken_res) + ".log").symlink_to(broken_target)
+        run_broken = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(broken_res)],
+            input="task", text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(run_broken.returncode, 2)
+        self.assertFalse(broken_target.exists())
+
+        # 5) Worktree knowledge gitdir/commondir protected against result.log symlink
+        wt_knowledge = self.root / "knowledge-wt"
+        subprocess.run(
+            ["git", "-C", str(self.knowledge), "worktree", "add", "-q", "-b", "wt-res", str(wt_knowledge)],
+            check=True,
+        )
+        gitdir_line = (wt_knowledge / ".git").read_text().strip()
+        gitdir = Path(gitdir_line.split(":", 1)[1].strip()).resolve()
+        wt_head = gitdir / "HEAD"
+        orig_head = wt_head.read_text()
+        wt_res = self.artifacts / "wt-res.json"
+        Path(str(wt_res) + ".log").symlink_to(wt_head)
+        env_wt = dict(self.env, KNOWLEDGE_REPO=str(wt_knowledge))
+        run_wt = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(wt_res)],
+            input="task", text=True, capture_output=True, env=env_wt,
+        )
+        self.assertEqual(run_wt.returncode, 2)
+        self.assertEqual(wt_head.read_text(), orig_head)
 
     def test_usage_and_image_errors_fail_before_spawning(self):
         img_dir = self.root / "img-dir"

@@ -2,9 +2,9 @@
 """Run Codex as a worktree-scoped implementation worker under knowledge-guard.
 
 Enforces OS-level read-only (`EROFS`) protection on `$KNOWLEDGE_REPO` and
-sibling repositories plus SSH isolation via `knowledge-guard`, while allowing
-worktree edits, `--image` attachments, loopback/LAN E2E (`--offline` to disable),
-and optional read-only MCP access (`--allow-mcp`).
+sibling repositories plus credential isolation via `knowledge-guard`, while
+allowing worktree edits, `--image` attachments, loopback/LAN E2E (`--offline`
+to disable), and optional read-only MCP tool access (`--allow-mcp`).
 
 Writes verbose logs to <result>.log; exit 0 means a valid structured report
 (either ready_for_review or blocked), NOT automatic parent approval.
@@ -19,6 +19,33 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import tomllib
+
+TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
+READONLY_MCP_TOOLS: dict[str, tuple[str, ...]] = {
+    "home_dock": ("dock_servers", "dock_service"),
+    "task_server": ("task_get", "task_list", "task_search"),
+    "service_ledger": ("service_get", "service_search"),
+    "todo_list": ("todo_get", "todo_list"),
+    "report_server": ("report_help",),
+    "video_desk": ("queue_status",),
+    "orca_server": (
+        "ams_get",
+        "filament_product",
+        "filament_products",
+        "filament_profiles",
+        "filaments_search",
+        "plate_get",
+        "plate_list",
+        "plate_options",
+        "plate_slice_get",
+        "printers",
+        "queue_get",
+        "scad_models",
+    ),
+    "label_server": ("label_fonts", "label_preview"),
+    "semble": ("find_related", "search"),
+}
 
 
 def obj(**properties):
@@ -97,11 +124,129 @@ def home_dirs():
     return dedupe_paths(resolved)
 
 
+def resolve_git_worktree_dirs(repo_root: Path) -> list[Path]:
+    """Return resolved gitdir/commondir when repo_root/.git is a gitdir file."""
+    dot_git = repo_root / ".git"
+    if not dot_git.is_file():
+        return []
+    try:
+        first_line = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+    except (OSError, IndexError):
+        return []
+    prefix = "gitdir:"
+    if not first_line.lower().startswith(prefix):
+        return []
+    raw_gitdir = first_line[len(prefix):].strip()
+    if not raw_gitdir:
+        return []
+    gitdir_path = Path(raw_gitdir)
+    if not gitdir_path.is_absolute():
+        gitdir_path = repo_root / gitdir_path
+    extras: list[Path] = []
+    try:
+        resolved_gitdir = gitdir_path.resolve(strict=True)
+    except OSError:
+        return []
+    if resolved_gitdir.is_dir():
+        extras.append(resolved_gitdir)
+        commondir_file = resolved_gitdir / "commondir"
+        if commondir_file.is_file():
+            try:
+                raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+                if raw_common:
+                    common_path = Path(raw_common)
+                    if not common_path.is_absolute():
+                        common_path = resolved_gitdir / common_path
+                    resolved_common = common_path.resolve(strict=True)
+                    if resolved_common.is_dir():
+                        extras.append(resolved_common)
+            except OSError:
+                pass
+    return dedupe_paths(extras)
+
+
 def forbidden_roots(primary_knowledge: Path):
     roots = [primary_knowledge]
     for home in home_dirs():
         roots.append((home / "projects/household/knowledge").resolve())
-    return dedupe_paths(roots)
+    roots = dedupe_paths(roots)
+    all_roots = list(roots)
+    for root in roots:
+        if root.is_dir():
+            all_roots.extend(resolve_git_worktree_dirs(root))
+    return dedupe_paths(all_roots)
+
+
+def validate_output_path(path: Path, blocked_roots: list[Path], parser, label: str) -> None:
+    """Reject output paths whose resolved path or resolved parent overlaps protected roots."""
+    try:
+        resolved_self = path.resolve()
+        resolved_parent = path.parent.resolve()
+    except (OSError, RuntimeError) as exc:
+        parser.error(f"cannot resolve {label} path {path}: {exc}")
+    for candidate in (resolved_self, resolved_parent):
+        for forbidden in blocked_roots:
+            if is_within(candidate, forbidden):
+                parser.error(f"refusing {label} path inside forbidden knowledge repo: {path}")
+
+
+def format_toml_key(key: str) -> str:
+    if TOML_BARE_KEY_RE.fullmatch(key):
+        return key
+    return json.dumps(key)
+
+
+def codex_config_path() -> Path:
+    codex_home = os.environ.get("CODEX_HOME", "").strip()
+    if codex_home:
+        return Path(codex_home).expanduser() / "config.toml"
+    return Path.home() / ".codex/config.toml"
+
+
+def build_readonly_mcp_overrides(config_path: Path) -> list[str]:
+    """Return fail-closed Codex -c overrides restricting MCP servers to read-only tools."""
+    if not config_path.is_file():
+        return []
+    data = tomllib.loads(config_path.read_text(encoding="utf-8"))
+    mcp_servers = data.get("mcp_servers")
+    if not isinstance(mcp_servers, dict):
+        return []
+
+    overrides: list[str] = []
+    for name, cfg in mcp_servers.items():
+        if not isinstance(name, str):
+            continue
+        key = format_toml_key(name)
+        if not isinstance(cfg, dict) or cfg.get("enabled") is False:
+            overrides.extend(["-c", f"mcp_servers.{key}.enabled=false"])
+            continue
+
+        readonly_tools = READONLY_MCP_TOOLS.get(name)
+        if readonly_tools is None:
+            overrides.extend(["-c", f"mcp_servers.{key}.enabled=false"])
+            continue
+
+        allowed = list(readonly_tools)
+        if "enabled_tools" in cfg:
+            raw_enabled = cfg["enabled_tools"]
+            if isinstance(raw_enabled, list) and all(isinstance(t, str) for t in raw_enabled):
+                enabled_set = set(raw_enabled)
+                allowed = [tool for tool in allowed if tool in enabled_set]
+            else:
+                allowed = []
+        if "disabled_tools" in cfg:
+            raw_disabled = cfg["disabled_tools"]
+            if isinstance(raw_disabled, list) and all(isinstance(t, str) for t in raw_disabled):
+                disabled_set = set(raw_disabled)
+                allowed = [tool for tool in allowed if tool not in disabled_set]
+            else:
+                allowed = []
+
+        if not allowed:
+            overrides.extend(["-c", f"mcp_servers.{key}.enabled=false"])
+        else:
+            overrides.extend(["-c", f"mcp_servers.{key}.enabled_tools={json.dumps(allowed)}"])
+    return overrides
 
 
 def projects_ro_dirs():
@@ -201,10 +346,18 @@ def main():
         for forbidden in blocked_roots:
             if overlaps(target, forbidden):
                 parser.error(f"refusing writable access overlapping forbidden knowledge repo: {target}")
-    resolved_result = args.result.resolve()
-    for forbidden in blocked_roots:
-        if is_within(resolved_result, forbidden):
-            parser.error(f"refusing result path inside forbidden knowledge repo: {args.result}")
+    log_path = Path(str(args.result) + ".log")
+    if log_path.is_dir():
+        parser.error(f"invalid result log path: {log_path}")
+    validate_output_path(args.result, blocked_roots, parser, "result")
+    validate_output_path(log_path, blocked_roots, parser, "result log")
+
+    mcp_overrides: list[str] = []
+    if args.allow_mcp:
+        try:
+            mcp_overrides = build_readonly_mcp_overrides(codex_config_path())
+        except (OSError, tomllib.TOMLDecodeError) as exc:
+            parser.error(f"failed to read codex config.toml for --allow-mcp: {exc}")
 
     # Never let a previous successful report survive a new execution failure.
     args.result.unlink(missing_ok=True)
@@ -233,6 +386,7 @@ def main():
                 "--ephemeral",
                 "-c", "features.hooks=false",
                 "-c", "notify=[]",
+                *mcp_overrides,
             ])
         else:
             command.extend([
@@ -259,7 +413,6 @@ def main():
             command.extend(["-i", str(image)])
         command.append("-")
 
-        log_path = Path(str(args.result) + ".log")
         with log_path.open("wb") as log:
             status = subprocess.run(command, input=prompt, stdout=log, stderr=log).returncode
 

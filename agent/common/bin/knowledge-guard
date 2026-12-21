@@ -3,9 +3,10 @@
 
 Default mode (`readonly`) wraps the target command in bubblewrap (`bwrap`) with
 `$KNOWLEDGE_REPO` (including symlink targets and worktree gitdirs) mounted
-read-only (`EROFS`) and SSH keys / `SSH_AUTH_SOCK` isolated so workers cannot
-mutate or push to the shared knowledge repository. Explicit `--mode write` runs
-without read-only or SSH isolation for parent `knowledge-deposit` updates.
+read-only (`EROFS`) and SSH / age / secrets / Git / GitHub credentials isolated
+so workers cannot mutate or push to the shared knowledge repository. Explicit
+`--mode write` runs without read-only or credential isolation for parent
+`knowledge-deposit` updates.
 """
 import argparse
 import os
@@ -113,27 +114,95 @@ def collect_knowledge_roots(primary_knowledge: Path) -> tuple[list[Path], list[P
     return roots, dedupe_paths(ro_paths)
 
 
-def collect_ssh_isolation() -> tuple[list[Path], list[Path]]:
-    """Return (ssh_dirs_for_tmpfs, auth_sock_files_for_devnull)."""
-    ssh_dirs: list[Path] = []
-    for home in home_dirs():
-        candidate = home / ".ssh"
-        if candidate.is_dir():
-            try:
-                ssh_dirs.append(candidate.resolve(strict=True))
-            except OSError:
-                pass
+UNSET_ENV_VARS = (
+    "SSH_AUTH_SOCK",
+    "SSH_AGENT_PID",
+    "GIT_SSH",
+    "GIT_SSH_COMMAND",
+    "GIT_ASKPASS",
+    "SSH_ASKPASS",
+    "SOPS_AGE_KEY_FILE",
+    "SOPS_AGE_KEY",
+    "SEC_SECRETS_FILE",
+    "GH_TOKEN",
+    "GITHUB_TOKEN",
+    "FORGEJO_TOKEN",
+)
 
-    sock_files: list[Path] = []
+
+def prune_nested_dirs(dirs: list[Path]) -> list[Path]:
+    """Drop directories already contained inside an outer isolated directory."""
+    pruned: list[Path] = []
+    for candidate in sorted(dedupe_paths(dirs), key=lambda p: len(p.parts)):
+        if any(is_within(candidate, existing) for existing in pruned):
+            continue
+        pruned.append(candidate)
+    return pruned
+
+
+def collect_credential_isolation() -> tuple[list[Path], list[Path]]:
+    """Return (dirs_for_tmpfs, files_for_devnull) to hide host credentials."""
+    raw_dirs: list[Path] = []
+    for home in home_dirs():
+        raw_dirs.extend([
+            home / ".ssh",
+            home / ".config/age",
+            home / "projects/household/secrets",
+            home / ".config/gh",
+        ])
+    for env_name in ("SEC_SSH_DIR", "SECRETS_REPO"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            raw_dirs.append(Path(raw).expanduser())
+
+    isolated_dirs: list[Path] = []
+    for candidate in raw_dirs:
+        if not candidate.is_dir():
+            continue
+        try:
+            real = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if real.is_dir() and real != Path("/"):
+            isolated_dirs.append(real)
+    isolated_dirs = prune_nested_dirs(isolated_dirs)
+
+    isolated_files: list[Path] = []
     raw_sock = os.environ.get("SSH_AUTH_SOCK", "").strip()
     if raw_sock:
         try:
             resolved_sock = Path(raw_sock).expanduser().resolve(strict=True)
             if not resolved_sock.is_dir():
-                sock_files.append(resolved_sock)
+                isolated_files.append(resolved_sock)
         except OSError:
             pass
-    return dedupe_paths(ssh_dirs), dedupe_paths(sock_files)
+
+    raw_files: list[Path] = []
+    for home in home_dirs():
+        raw_files.extend([
+            home / ".config/.secrets",
+            home / ".git-credentials",
+            home / ".netrc",
+        ])
+    for env_name in ("SOPS_AGE_KEY_FILE", "SEC_SECRETS_FILE"):
+        raw = os.environ.get(env_name, "").strip()
+        if raw:
+            raw_files.append(Path(raw).expanduser())
+
+    for candidate in raw_files:
+        try:
+            real = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if real.is_file():
+            isolated_files.append(real)
+
+    # Skip files already masked by an enclosing --tmpfs directory.
+    filtered_files = [
+        path for path in dedupe_paths(isolated_files)
+        if not any(is_within(path, isolated_dir) for isolated_dir in isolated_dirs)
+    ]
+    return isolated_dirs, filtered_files
 
 
 def build_bwrap_command(
@@ -141,8 +210,8 @@ def build_bwrap_command(
     ro_dirs: list[Path],
     rw_dirs: list[Path],
     knowledge_ro_paths: list[Path],
-    ssh_dirs: list[Path],
-    sock_files: list[Path],
+    isolated_dirs: list[Path],
+    isolated_files: list[Path],
     command: list[str],
     set_knowledge_env: Path | None = None,
 ) -> list[str]:
@@ -154,18 +223,11 @@ def build_bwrap_command(
     # Mount knowledge repo paths last so no --rw-dir can override them.
     for k_path in knowledge_ro_paths:
         argv.extend(["--ro-bind", str(k_path), str(k_path)])
-    for ssh_dir in ssh_dirs:
-        argv.extend(["--tmpfs", str(ssh_dir)])
-    for sock_file in sock_files:
-        argv.extend(["--ro-bind", "/dev/null", str(sock_file)])
-    for env_name in (
-        "SSH_AUTH_SOCK",
-        "SSH_AGENT_PID",
-        "GIT_SSH",
-        "GIT_SSH_COMMAND",
-        "GIT_ASKPASS",
-        "SSH_ASKPASS",
-    ):
+    for isolated_dir in isolated_dirs:
+        argv.extend(["--tmpfs", str(isolated_dir)])
+    for isolated_file in isolated_files:
+        argv.extend(["--ro-bind", "/dev/null", str(isolated_file)])
+    for env_name in UNSET_ENV_VARS:
         argv.extend(["--unsetenv", env_name])
     argv.extend([
         "--setenv", "GIT_TERMINAL_PROMPT", "0",
@@ -238,7 +300,7 @@ def main() -> int:
         if args.ro_dirs or args.rw_dirs:
             parser.error("--ro-dir and --rw-dir are only valid in readonly mode")
         os.environ["KNOWLEDGE_GUARD_MODE"] = "write"
-        if args.knowledge_repo is not None and not os.environ.get("KNOWLEDGE_REPO", "").strip():
+        if args.knowledge_repo is not None:
             os.environ["KNOWLEDGE_REPO"] = str(primary_knowledge)
         try:
             os.execvp(command[0], command)
@@ -271,19 +333,15 @@ def main() -> int:
         print("knowledge-guard: bwrap not found", file=sys.stderr)
         return 127
 
-    ssh_dirs, sock_files = collect_ssh_isolation()
-    set_knowledge_env = (
-        primary_knowledge
-        if args.knowledge_repo is not None and not os.environ.get("KNOWLEDGE_REPO", "").strip()
-        else None
-    )
+    isolated_dirs, isolated_files = collect_credential_isolation()
+    set_knowledge_env = primary_knowledge if args.knowledge_repo is not None else None
     bwrap_cmd = build_bwrap_command(
         bwrap=bwrap,
         ro_dirs=ro_dirs,
         rw_dirs=rw_dirs,
         knowledge_ro_paths=knowledge_ro_paths,
-        ssh_dirs=ssh_dirs,
-        sock_files=sock_files,
+        isolated_dirs=isolated_dirs,
+        isolated_files=isolated_files,
         command=command,
         set_knowledge_env=set_knowledge_env,
     )

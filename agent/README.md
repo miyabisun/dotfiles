@@ -37,9 +37,9 @@ agent/
 
 ## 共有規約・記憶・MCP・レビュー
 
-共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。`$KNOWLEDGE_REPO` は `~/.local/bin/knowledge-guard` により `readonly`（既定・`bwrap` の `EROFS` と SSH 鍵/`SSH_AUTH_SOCK` 隔離）と `--mode write`（親の更新・lint・push 用）の 2 権限で保護する。
+共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。`$KNOWLEDGE_REPO` は `~/.local/bin/knowledge-guard` により `readonly`（既定・`bwrap` の `EROFS` と SSH/age/`secrets`/トークン等の資格情報隔離）と `--mode write`（親の更新・lint・push 用）の 2 権限で保護する。
 
-別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、worktree 限定の実装委譲は `~/.local/bin/codex-worker`（`knowledge-guard` 配下・`workspace-write`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて `--allow-mcp` / `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は `knowledge-guard` 配下の Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
+別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、worktree 限定の実装委譲は `~/.local/bin/codex-worker`（`knowledge-guard` 配下・`workspace-write`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は `knowledge-guard` 配下の Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
 
 ### MCP サーバーの管理
 
