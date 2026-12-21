@@ -287,6 +287,8 @@ url = "http://homeserver/custom"
         self.assertNotIn("--strict-config", args_mcp)
         self.assertIn("--ephemeral", args_mcp)
         self.assertIn("features.hooks=false", args_mcp)
+        self.assertIn("features.apps=false", args_mcp)
+        self.assertIn("features.plugins=false", args_mcp)
         self.assertIn("notify=[]", args_mcp)
         self.assertEqual(args_mcp[args_mcp.index("-s") + 1], "workspace-write")
         self.assertIn("sandbox_workspace_write.network_access=true", args_mcp)

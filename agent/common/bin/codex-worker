@@ -385,6 +385,8 @@ def main():
             command.extend([
                 "--ephemeral",
                 "-c", "features.hooks=false",
+                "-c", "features.apps=false",
+                "-c", "features.plugins=false",
                 "-c", "notify=[]",
                 *mcp_overrides,
             ])
