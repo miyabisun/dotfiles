@@ -34,9 +34,9 @@ description: >-
 
 `Neon一括` では、親が毎回新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。外部ダウンロード・環境導入・他ホスト SSH（`homeserver` / `studio`）・ネットワークが必要な作業に適する。
 
-`拘束Astra` では、親が専用 worktree を用意し、MCP 無し・オフライン・worktree 内限定・JSON 出力強制の `~/.local/bin/codex-worker`（GPT-6.3-Astra）にコード編集・検証・静的コード監査を任せる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
+`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH 鍵と `SSH_AUTH_SOCK` を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（GPT-6.3-Astra）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で MCP 参照、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
 
-ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、実ブラウザ E2E が中心の UI タスクやネットワーク・他ホスト操作・環境導入が前提のタスクは最初から `Neon一括` を選び、上記に該当せずローカルで完結する実装は親が Antigravity かつ `~/.local/bin/codex-worker` が使える場合に `拘束Astra`、それ以外は `Neon一括` を選ぶ。
+ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）・`$KNOWLEDGE_REPO` 更新など worktree 外の永続変更が前提のタスクは `Neon一括` を選び、それ以外のローカル完結タスク（3D 造形・UI 実画面 E2E を含む）は親が Antigravity かつ `~/.local/bin/codex-worker` が使える場合に `拘束Astra`、それ以外は `Neon一括` を選ぶ。
 
 ## 統括・検品モード（親エージェント）
 
@@ -48,7 +48,7 @@ description: >-
 
 `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。再起票・merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI/3D 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
 
-`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。サンドボックスではオフラインでも loopback bind（`127.0.0.1:0`）が `PermissionDenied` になることがあるため、ローカルモック HTTP などで bind が必要なら Astra にはユニットテスト・静的解析までを任せ、失敗や未実行の検証と理由を報告させる。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。`worker-result.json` が `status: "blocked"` を返した場合、オフライン・外部依存・他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
+`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。参照画像や検品対象画像を渡すときは `--image <FILE>` を繰り返し指定し、LAN 上の MCP 参照が必要なタスクだけ `--allow-mcp`（オフライン固定が必要なら `--offline`）を付ける。`worker-result.json` が `status: "blocked"` を返した場合、外部環境導入や他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
 
 ### 2. Merge 前の一次情報検品（Pre-Merge Gate）
 
@@ -56,7 +56,7 @@ description: >-
 
 新規追加・大幅変更された中核コード本体は差分の断片や要約だけで済ませず、最初から最後まで全読する。長大ファイルを理由にした読み飛ばしは禁止する。
 
-`拘束Astra` では親が worktree 内で対象 repo の標準検証コマンド（`agent-test` 導入環境なら `agent-test run -- <検証コマンド>`）を実行または直接確認する。loopback bind が必要な結合テスト・実ブラウザ E2E は、権限不足で `blocked` になった場合も親が同じ worktree の同じ差分で全件実行し、通過を確認する。
+`拘束Astra` では親が worktree 内で対象 repo の標準検証コマンド（`agent-test` 導入環境なら `agent-test run -- <検証コマンド>`）を実行または直接確認する。ワーカーが未実行または権限不足で `blocked` と報告した結合テスト・実ブラウザ E2E がある場合も、親が同じ worktree の同じ差分で全件実行し、通過を確認する。
 
 UI や 3D 造形・画像/動画等の生成成果物が関わる変更では、ワーカー提出の縮小まとめ画像を鵜呑みにしない。親自身が `/tmp/task-<id>/` 等の実成果物、JSON 等の生メトリクス実値、基準素材（ベース素体・元入力画像等）との主要部位クローズアップ並列比較を一次確認し、[design-context](../design-context/SKILL.md) §4 および [deliver](../deliver/SKILL.md) §4 の不合格基準に該当しないか確かめる。通信正常性（HTTP 200・`console.error = 0`・周辺バグ修正）をもって成果物本体の検品を代替することを禁止する。
 

@@ -105,6 +105,7 @@ managed_links="
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
 .local/bin/review agent/common/bin/review
 .local/bin/codex-worker agent/common/bin/codex-worker
+.local/bin/knowledge-guard agent/common/bin/knowledge-guard
 .local/bin/agent-test agent/common/bin/agent-test
 .local/bin/bump-tag agent/common/bin/bump-tag
 .local/bin/with-timeout agent/common/bin/with-timeout

@@ -1,0 +1,302 @@
+#!/usr/bin/env python3
+"""Enforce OS-level readonly/write permission separation for $KNOWLEDGE_REPO.
+
+Default mode (`readonly`) wraps the target command in bubblewrap (`bwrap`) with
+`$KNOWLEDGE_REPO` (including symlink targets and worktree gitdirs) mounted
+read-only (`EROFS`) and SSH keys / `SSH_AUTH_SOCK` isolated so workers cannot
+mutate or push to the shared knowledge repository. Explicit `--mode write` runs
+without read-only or SSH isolation for parent `knowledge-deposit` updates.
+"""
+import argparse
+import os
+from pathlib import Path
+import pwd
+import shutil
+import sys
+
+
+def dedupe_paths(paths: list[Path]) -> list[Path]:
+    seen: list[Path] = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def is_within(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def overlaps(a: Path, b: Path) -> bool:
+    return is_within(a, b) or is_within(b, a)
+
+
+def home_dirs() -> list[Path]:
+    dirs: list[Path] = []
+    env_home = os.environ.get("HOME", "").strip()
+    if env_home:
+        dirs.append(Path(env_home).expanduser())
+    try:
+        dirs.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    except KeyError:
+        pass
+    resolved: list[Path] = []
+    for candidate in dirs:
+        try:
+            real = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if real.is_dir():
+            resolved.append(real)
+    return dedupe_paths(resolved)
+
+
+def resolve_git_worktree_dirs(repo_root: Path) -> list[Path]:
+    """Return resolved gitdir/commondir when repo_root/.git is a gitdir file."""
+    dot_git = repo_root / ".git"
+    if not dot_git.is_file():
+        return []
+    try:
+        first_line = dot_git.read_text(encoding="utf-8", errors="replace").splitlines()[0].strip()
+    except (OSError, IndexError):
+        return []
+    prefix = "gitdir:"
+    if not first_line.lower().startswith(prefix):
+        return []
+    raw_gitdir = first_line[len(prefix):].strip()
+    if not raw_gitdir:
+        return []
+    gitdir_path = Path(raw_gitdir)
+    if not gitdir_path.is_absolute():
+        gitdir_path = repo_root / gitdir_path
+    extras: list[Path] = []
+    try:
+        resolved_gitdir = gitdir_path.resolve(strict=True)
+    except OSError:
+        return []
+    if resolved_gitdir.is_dir():
+        extras.append(resolved_gitdir)
+        commondir_file = resolved_gitdir / "commondir"
+        if commondir_file.is_file():
+            try:
+                raw_common = commondir_file.read_text(encoding="utf-8", errors="replace").strip()
+                if raw_common:
+                    common_path = Path(raw_common)
+                    if not common_path.is_absolute():
+                        common_path = resolved_gitdir / common_path
+                    resolved_common = common_path.resolve(strict=True)
+                    if resolved_common.is_dir():
+                        extras.append(resolved_common)
+            except OSError:
+                pass
+    return dedupe_paths(extras)
+
+
+def collect_knowledge_roots(primary_knowledge: Path) -> tuple[list[Path], list[Path]]:
+    """Return (repo_roots, all_ro_paths_including_worktree_gitdirs)."""
+    roots = [primary_knowledge]
+    for home in home_dirs():
+        candidate = home / "projects/household/knowledge"
+        if candidate.is_dir():
+            try:
+                roots.append(candidate.resolve(strict=True))
+            except OSError:
+                pass
+    roots = dedupe_paths(roots)
+    ro_paths = list(roots)
+    for root in roots:
+        ro_paths.extend(resolve_git_worktree_dirs(root))
+    return roots, dedupe_paths(ro_paths)
+
+
+def collect_ssh_isolation() -> tuple[list[Path], list[Path]]:
+    """Return (ssh_dirs_for_tmpfs, auth_sock_files_for_devnull)."""
+    ssh_dirs: list[Path] = []
+    for home in home_dirs():
+        candidate = home / ".ssh"
+        if candidate.is_dir():
+            try:
+                ssh_dirs.append(candidate.resolve(strict=True))
+            except OSError:
+                pass
+
+    sock_files: list[Path] = []
+    raw_sock = os.environ.get("SSH_AUTH_SOCK", "").strip()
+    if raw_sock:
+        try:
+            resolved_sock = Path(raw_sock).expanduser().resolve(strict=True)
+            if not resolved_sock.is_dir():
+                sock_files.append(resolved_sock)
+        except OSError:
+            pass
+    return dedupe_paths(ssh_dirs), dedupe_paths(sock_files)
+
+
+def build_bwrap_command(
+    bwrap: str,
+    ro_dirs: list[Path],
+    rw_dirs: list[Path],
+    knowledge_ro_paths: list[Path],
+    ssh_dirs: list[Path],
+    sock_files: list[Path],
+    command: list[str],
+    set_knowledge_env: Path | None = None,
+) -> list[str]:
+    argv = [bwrap, "--die-with-parent", "--dev-bind", "/", "/"]
+    for ro_dir in ro_dirs:
+        argv.extend(["--ro-bind", str(ro_dir), str(ro_dir)])
+    for rw_dir in rw_dirs:
+        argv.extend(["--bind", str(rw_dir), str(rw_dir)])
+    # Mount knowledge repo paths last so no --rw-dir can override them.
+    for k_path in knowledge_ro_paths:
+        argv.extend(["--ro-bind", str(k_path), str(k_path)])
+    for ssh_dir in ssh_dirs:
+        argv.extend(["--tmpfs", str(ssh_dir)])
+    for sock_file in sock_files:
+        argv.extend(["--ro-bind", "/dev/null", str(sock_file)])
+    for env_name in (
+        "SSH_AUTH_SOCK",
+        "SSH_AGENT_PID",
+        "GIT_SSH",
+        "GIT_SSH_COMMAND",
+        "GIT_ASKPASS",
+        "SSH_ASKPASS",
+    ):
+        argv.extend(["--unsetenv", env_name])
+    argv.extend([
+        "--setenv", "GIT_TERMINAL_PROMPT", "0",
+        "--setenv", "KNOWLEDGE_GUARD_MODE", "readonly",
+    ])
+    if set_knowledge_env is not None:
+        argv.extend(["--setenv", "KNOWLEDGE_REPO", str(set_knowledge_env)])
+    argv.append("--")
+    argv.extend(command)
+    return argv
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        self.exit(2, f"knowledge-guard: {message}\n")
+
+
+def main() -> int:
+    parser = Parser(description=__doc__)
+    parser.add_argument(
+        "--mode",
+        choices=("readonly", "write"),
+        default="readonly",
+        help="Permission mode for $KNOWLEDGE_REPO (default: %(default)s)",
+    )
+    parser.add_argument(
+        "--knowledge-repo",
+        type=Path,
+        default=None,
+        help="Explicit $KNOWLEDGE_REPO path (defaults to KNOWLEDGE_REPO env var)",
+    )
+    parser.add_argument(
+        "--ro-dir",
+        dest="ro_dirs",
+        action="append",
+        default=[],
+        type=Path,
+        help="Additional directory to mount read-only in readonly mode (repeatable)",
+    )
+    parser.add_argument(
+        "--rw-dir",
+        dest="rw_dirs",
+        action="append",
+        default=[],
+        type=Path,
+        help="Directory to keep writable inside --ro-dir in readonly mode (repeatable)",
+    )
+    parser.add_argument("command", nargs=argparse.REMAINDER, help="Command to execute")
+    args = parser.parse_args()
+
+    command = list(args.command)
+    if command and command[0] == "--":
+        command = command[1:]
+    if not command:
+        parser.error("command is required")
+
+    raw_knowledge = (
+        str(args.knowledge_repo)
+        if args.knowledge_repo is not None
+        else os.environ.get("KNOWLEDGE_REPO", "").strip()
+    )
+    if not raw_knowledge:
+        parser.error("KNOWLEDGE_REPO is not set")
+    knowledge_candidate = Path(raw_knowledge).expanduser()
+    if not knowledge_candidate.is_dir():
+        parser.error(f"KNOWLEDGE_REPO is not a directory: {knowledge_candidate}")
+    primary_knowledge = knowledge_candidate.resolve(strict=True)
+
+    if args.mode == "write":
+        if args.ro_dirs or args.rw_dirs:
+            parser.error("--ro-dir and --rw-dir are only valid in readonly mode")
+        os.environ["KNOWLEDGE_GUARD_MODE"] = "write"
+        if args.knowledge_repo is not None and not os.environ.get("KNOWLEDGE_REPO", "").strip():
+            os.environ["KNOWLEDGE_REPO"] = str(primary_knowledge)
+        try:
+            os.execvp(command[0], command)
+        except OSError as exc:
+            print(f"knowledge-guard: failed to execute {command[0]}: {exc}", file=sys.stderr)
+            return 127
+
+    ro_dirs: list[Path] = []
+    for raw_ro in args.ro_dirs:
+        if not raw_ro.is_dir():
+            parser.error(f"not a directory: {raw_ro}")
+        ro_dirs.append(raw_ro.resolve(strict=True))
+    ro_dirs = dedupe_paths(ro_dirs)
+
+    rw_dirs: list[Path] = []
+    for raw_rw in args.rw_dirs:
+        if not raw_rw.is_dir():
+            parser.error(f"not a directory: {raw_rw}")
+        rw_dirs.append(raw_rw.resolve(strict=True))
+    rw_dirs = dedupe_paths(rw_dirs)
+
+    knowledge_roots, knowledge_ro_paths = collect_knowledge_roots(primary_knowledge)
+    for rw_dir in rw_dirs:
+        for k_root in knowledge_roots:
+            if overlaps(rw_dir, k_root):
+                parser.error(f"refusing writable dir overlapping knowledge repo: {rw_dir}")
+
+    bwrap = shutil.which(os.environ.get("KNOWLEDGE_GUARD_BWRAP", "bwrap"))
+    if not bwrap or not os.access(bwrap, os.X_OK):
+        print("knowledge-guard: bwrap not found", file=sys.stderr)
+        return 127
+
+    ssh_dirs, sock_files = collect_ssh_isolation()
+    set_knowledge_env = (
+        primary_knowledge
+        if args.knowledge_repo is not None and not os.environ.get("KNOWLEDGE_REPO", "").strip()
+        else None
+    )
+    bwrap_cmd = build_bwrap_command(
+        bwrap=bwrap,
+        ro_dirs=ro_dirs,
+        rw_dirs=rw_dirs,
+        knowledge_ro_paths=knowledge_ro_paths,
+        ssh_dirs=ssh_dirs,
+        sock_files=sock_files,
+        command=command,
+        set_knowledge_env=set_knowledge_env,
+    )
+    try:
+        os.execvp(bwrap, bwrap_cmd)
+    except OSError as exc:
+        print(f"knowledge-guard: failed to execute bwrap: {exc}", file=sys.stderr)
+        return 127
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except OSError as exc:
+        print(f"knowledge-guard: {exc}", file=sys.stderr)
+        sys.exit(1)

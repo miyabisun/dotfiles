@@ -1,7 +1,9 @@
-"""Exercise codex-worker CLI handcuffs and schema validation with stubs."""
+"""Exercise codex-worker CLI options, bwrap EROFS isolation, and schema validation."""
+import hashlib
 import json
 import os
 from pathlib import Path
+import socket
 import subprocess
 import tempfile
 import unittest
@@ -31,24 +33,107 @@ class CodexWorkerTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name)
-        self.worktree = self.root / "worktree"
-        self.worktree.mkdir()
+        self.root = Path(self.tmp.name).resolve()
+
+        self.fake_home = self.root / "home"
+        self.ssh_dir = self.fake_home / ".ssh"
+        self.ssh_dir.mkdir(parents=True)
+        (self.ssh_dir / "id_ed25519").write_text("SECRET-KEY\n")
+
+        self.codex_home = self.fake_home / ".codex"
+        self.codex_home.mkdir(parents=True)
+        self.codex_config = self.codex_home / "config.toml"
+        self.codex_config.write_text(
+            'model = "gpt-6.3-astra"\n\n[mcp_servers.home_dock]\nurl = "http://homeserver/mcp"\n'
+        )
+
+        self.projects = self.fake_home / "projects"
+        self.worktree = self.projects / "target-worktree"
+        self.other_repo = self.projects / "other-repo"
+        self.worktree.mkdir(parents=True)
+        self.other_repo.mkdir(parents=True)
+        (self.other_repo / "keep.txt").write_text("untouched\n")
+
         self.artifacts = self.root / "artifacts"
         self.artifacts.mkdir()
-        self.knowledge = self.root / "knowledge"
-        self.knowledge.mkdir()
-        (self.knowledge / "projects").mkdir()
+        self.knowledge = self.projects / "household/knowledge"
+        (self.knowledge / "projects").mkdir(parents=True)
+        (self.knowledge / "MEMORY.md").write_text("# MEMORY\n")
+        subprocess.run(["git", "init", "-q", "-b", "main"], cwd=self.knowledge, check=True)
+        subprocess.run(["git", "add", "."], cwd=self.knowledge, check=True)
+        subprocess.run(
+            ["git", "-c", "user.name=t", "-c", "user.email=t@example.com",
+             "commit", "-q", "-m", "init"],
+            cwd=self.knowledge,
+            check=True,
+        )
+
+        self.sock_path = self.root / "agent.sock"
+        self.agent_sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        self.agent_sock.bind(str(self.sock_path))
+        self.agent_sock.listen(1)
+        self.addCleanup(self.agent_sock.close)
+
         self.result = self.artifacts / "worker-result.json"
         self.capture = self.root / "capture.json"
         self.stub = self.root / "codex-stub"
         self.stub.write_text('''#!/usr/bin/env python3
-import json, os, pathlib, sys, time
+import errno, json, os, pathlib, socket, subprocess, sys, time
+
 a = sys.argv
 schema = json.loads(pathlib.Path(a[a.index("--output-schema") + 1]).read_text())
 prompt = sys.stdin.read()
+
+probe = {}
+if os.environ.get("RUN_PROBES") == "1":
+    k = pathlib.Path(os.environ["PROBE_KNOWLEDGE"])
+    wt = pathlib.Path(os.environ["PROBE_WORKTREE"])
+    other = pathlib.Path(os.environ["PROBE_OTHER"])
+    sock_target = os.environ["PROBE_SOCK"]
+    probe["knowledge_read"] = (k / "MEMORY.md").read_text()
+    (wt / "edited.txt").write_text("from-worker\\n")
+    probe["worktree_write"] = True
+    try:
+        (k / "tamper.md").write_text("bad")
+        probe["knowledge_create_errno"] = 0
+    except OSError as exc:
+        probe["knowledge_create_errno"] = exc.errno
+    try:
+        (k / "MEMORY.md").write_text("bad")
+        probe["knowledge_overwrite_errno"] = 0
+    except OSError as exc:
+        probe["knowledge_overwrite_errno"] = exc.errno
+    commit = subprocess.run(
+        ["git", "-C", str(k), "-c", "user.name=t", "-c", "user.email=t@example.com",
+         "commit", "--allow-empty", "-m", "bad"],
+        capture_output=True, text=True,
+    )
+    probe["knowledge_commit_rc"] = commit.returncode
+    try:
+        (other / "tamper.txt").write_text("bad")
+        probe["other_repo_errno"] = 0
+    except OSError as exc:
+        probe["other_repo_errno"] = exc.errno
+    probe["ssh_key_exists"] = (pathlib.Path(os.environ["HOME"]) / ".ssh/id_ed25519").exists()
+    probe["ssh_auth_sock_env"] = os.environ.get("SSH_AUTH_SOCK")
+    c = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    try:
+        c.connect(sock_target)
+        probe["ssh_sock_connect"] = True
+    except OSError:
+        probe["ssh_sock_connect"] = False
+    finally:
+        c.close()
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.bind(("127.0.0.1", 0))
+    probe["loopback_port"] = s.getsockname()[1]
+    s.close()
+    images = [a[i + 1] for i, v in enumerate(a[:-1]) if v == "-i"]
+    probe["images_readable"] = [pathlib.Path(p).read_bytes().startswith(b"\\x89PNG") for p in images]
+
 pathlib.Path(os.environ["CAPTURE"]).write_text(json.dumps(dict(
-    schema=schema, prompt=prompt, args=a, cwd=os.getcwd()
+    schema=schema, prompt=prompt, args=a, cwd=os.getcwd(),
+    guard_mode=os.environ.get("KNOWLEDGE_GUARD_MODE"), probe=probe,
 )))
 time.sleep(float(os.environ.get("SLEEP", "0")))
 if os.environ.get("OMIT") != "1":
@@ -59,9 +144,16 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         self.stub.chmod(0o755)
         self.env = dict(
             os.environ,
+            HOME=str(self.fake_home),
+            CODEX_HOME=str(self.codex_home),
             CODEX_WORKER_CODEX=str(self.stub),
             CAPTURE=str(self.capture),
             KNOWLEDGE_REPO=str(self.knowledge),
+            SSH_AUTH_SOCK=str(self.sock_path),
+            PROBE_KNOWLEDGE=str(self.knowledge),
+            PROBE_WORKTREE=str(self.worktree),
+            PROBE_OTHER=str(self.other_repo),
+            PROBE_SOCK=str(self.sock_path),
         )
         self.env.pop("CODEX_WORKER_MODEL", None)
         self.env.pop("CODEX_WORKER_EFFORT", None)
@@ -70,15 +162,17 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         run_env = dict(self.env, **env)
         run_env["REPLY"] = json.dumps(READY if reply is None else reply)
         return subprocess.run(
-            [str(WORKER), str(self.worktree), "--result", str(self.result), "--timeout", "2", *extra_args],
+            [str(WORKER), str(self.worktree), "--result", str(self.result), "--timeout", "5", *extra_args],
             input=stdin,
             text=True,
             capture_output=True,
             env=run_env,
         )
 
-    def test_handcuff_flags_schema_and_quiet_logs(self):
-        run = self.run_worker("--add-dir", str(self.artifacts))
+    def test_default_flags_bwrap_probes_and_quiet_logs(self):
+        img = self.root / "shot.png"
+        img.write_bytes(b"\x89PNG\r\n\x1a\n")
+        run = self.run_worker("--add-dir", str(self.artifacts), "--image", str(img), RUN_PROBES="1")
         self.assertEqual(run.returncode, 0, run.stderr)
         self.assertEqual(run.stdout, "")
         self.assertLess(len(run.stderr), 500)
@@ -86,6 +180,7 @@ sys.exit(int(os.environ.get("STATUS", "0")))
 
         capture = json.loads(self.capture.read_text())
         args = capture["args"]
+        self.assertEqual(capture["guard_mode"], "readonly")
         self.assertEqual(args[1], "exec")
         self.assertIn("--strict-config", args)
         self.assertIn("--ignore-user-config", args)
@@ -95,14 +190,73 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         self.assertEqual(args[args.index("-m") + 1], "gpt-6.3-astra")
         self.assertIn('model_reasoning_effort="high"', args)
         self.assertIn('approval_policy="never"', args)
-        self.assertIn("sandbox_workspace_write.network_access=false", args)
+        self.assertIn("sandbox_workspace_write.network_access=true", args)
         self.assertEqual(args[args.index("--add-dir") + 1], str(self.artifacts.resolve()))
+        self.assertEqual(args[args.index("-i") + 1], str(img.resolve()))
+        self.assertEqual(args[-1], "-")
         self.assertEqual(set(capture["schema"]["required"]), set(READY))
-        self.assertTrue(capture["prompt"].endswith("Implement task #1\n"))
+        self.assertIn("Implement task #1\n", capture["prompt"])
+        self.assertIn(f"- {img.resolve()}\n", capture["prompt"])
         self.assertIn("git commit", capture["prompt"])
         self.assertIn("KNOWLEDGE_REPO", capture["prompt"])
         self.assertIn("verbose worker log", Path(str(self.result) + ".log").read_text())
         self.assertEqual(json.loads(self.result.read_text()), READY)
+
+        probe = capture["probe"]
+        self.assertEqual(probe["knowledge_read"], "# MEMORY\n")
+        self.assertTrue(probe["worktree_write"])
+        self.assertEqual((self.worktree / "edited.txt").read_text(), "from-worker\n")
+        self.assertEqual(probe["knowledge_create_errno"], 30)  # EROFS
+        self.assertEqual(probe["knowledge_overwrite_errno"], 30)
+        self.assertNotEqual(probe["knowledge_commit_rc"], 0)
+        self.assertEqual(probe["other_repo_errno"], 30)
+        self.assertFalse(probe["ssh_key_exists"])
+        self.assertIsNone(probe["ssh_auth_sock_env"])
+        self.assertFalse(probe["ssh_sock_connect"])
+        self.assertGreater(probe["loopback_port"], 0)
+        self.assertEqual(probe["images_readable"], [True])
+
+    def test_multiple_images_deduplicate_and_preserve_order(self):
+        img1 = self.root / "head.png"
+        img2 = self.root / "torso.png"
+        img1.write_bytes(b"\x89PNG\r\n\x1a\n")
+        img2.write_bytes(b"\x89PNG\r\n\x1a\n")
+        alias = self.root / "head-alias.png"
+        alias.symlink_to(img1)
+
+        run = self.run_worker(
+            "--image", str(img1), "--image", str(alias), "--image", str(img2),
+            stdin="Inspect 3D mesh",
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        capture = json.loads(self.capture.read_text())
+        args = capture["args"]
+        attached = [args[idx + 1] for idx, val in enumerate(args[:-1]) if val == "-i"]
+        self.assertEqual(attached, [str(img1.resolve()), str(img2.resolve())])
+        self.assertTrue(capture["prompt"].endswith(f"- {img1.resolve()}\n- {img2.resolve()}\n"))
+
+    def test_offline_and_allow_mcp_options_preserve_codex_config(self):
+        before_sha = hashlib.sha256(self.codex_config.read_bytes()).hexdigest()
+
+        run_offline = self.run_worker("--offline")
+        self.assertEqual(run_offline.returncode, 0, run_offline.stderr)
+        args_offline = json.loads(self.capture.read_text())["args"]
+        self.assertIn("sandbox_workspace_write.network_access=false", args_offline)
+        self.assertIn("--ignore-user-config", args_offline)
+
+        run_mcp = self.run_worker("--allow-mcp")
+        self.assertEqual(run_mcp.returncode, 0, run_mcp.stderr)
+        args_mcp = json.loads(self.capture.read_text())["args"]
+        self.assertNotIn("--ignore-user-config", args_mcp)
+        self.assertNotIn("--strict-config", args_mcp)
+        self.assertIn("--ephemeral", args_mcp)
+        self.assertIn("features.hooks=false", args_mcp)
+        self.assertIn("notify=[]", args_mcp)
+        self.assertEqual(args_mcp[args_mcp.index("-s") + 1], "workspace-write")
+        self.assertIn("sandbox_workspace_write.network_access=true", args_mcp)
+
+        after_sha = hashlib.sha256(self.codex_config.read_bytes()).hexdigest()
+        self.assertEqual(before_sha, after_sha)
 
     def test_blocked_status_is_valid_result(self):
         run = self.run_worker(reply=BLOCKED)
@@ -121,15 +275,18 @@ sys.exit(int(os.environ.get("STATUS", "0")))
                 self.assertNotEqual(run.returncode, 0)
                 self.assertFalse(self.result.exists())
 
-    def test_rejects_knowledge_repo_targets_and_symlinks(self):
+    def test_rejects_knowledge_repo_targets_ancestors_symlinks_and_unset_env(self):
         link = self.root / "knowledge-link"
         link.symlink_to(self.knowledge / "projects")
         cases = [
             [str(self.knowledge), "--result", str(self.result)],
             [str(self.knowledge / "projects"), "--result", str(self.result)],
+            [str(self.projects), "--result", str(self.result)],
             [str(link), "--result", str(self.result)],
             [str(self.worktree), "--result", str(self.result), "--add-dir", str(self.knowledge)],
+            [str(self.worktree), "--result", str(self.result), "--add-dir", str(self.projects)],
             [str(self.worktree), "--result", str(self.result), "--add-dir", str(link)],
+            [str(self.worktree), "--result", str(self.knowledge / "result.json")],
         ]
         for argv in cases:
             with self.subTest(argv=argv):
@@ -139,12 +296,32 @@ sys.exit(int(os.environ.get("STATUS", "0")))
                 self.assertEqual(run.returncode, 2)
                 self.assertFalse(self.capture.exists())
 
-    def test_usage_errors_fail_before_spawning(self):
+        unset_env = dict(self.env)
+        unset_env.pop("KNOWLEDGE_REPO", None)
+        self.capture.unlink(missing_ok=True)
+        run_unset = subprocess.run(
+            [str(WORKER), str(self.worktree), "--result", str(self.result)],
+            input="task", text=True, capture_output=True, env=unset_env,
+        )
+        self.assertEqual(run_unset.returncode, 2)
+        self.assertFalse(self.capture.exists())
+
+    def test_usage_and_image_errors_fail_before_spawning(self):
+        img_dir = self.root / "img-dir"
+        img_dir.mkdir()
+        broken_link = self.root / "broken.png"
+        broken_link.symlink_to(self.root / "nonexistent.png")
+        fifo_img = self.root / "pipe.png"
+        os.mkfifo(fifo_img)
         cases = [
             [str(self.worktree)],
             [str(self.root / "missing"), "--result", str(self.result)],
             [str(self.worktree), "--result", str(self.root / "missing/out.json")],
             [str(self.worktree), "--result", str(self.result), "--add-dir", str(self.root / "missing")],
+            [str(self.worktree), "--result", str(self.result), "--image", str(self.root / "missing.png")],
+            [str(self.worktree), "--result", str(self.result), "--image", str(img_dir)],
+            [str(self.worktree), "--result", str(self.result), "--image", str(broken_link)],
+            [str(self.worktree), "--result", str(self.result), "--image", str(fifo_img)],
             [str(self.worktree), "--result", str(self.result), "--timeout", "0"],
         ]
         for argv in cases:

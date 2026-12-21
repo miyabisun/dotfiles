@@ -113,7 +113,18 @@ def build_prompt(kind, stdin_bytes, images, backend):
     return prompt
 
 
-def build_command(backend, runner, timeout, executable, target_dir, sandbox, schema, result, prompt, images):
+def knowledge_guard_prefix(guard: Path) -> list[str]:
+    """Wrap Codex reviews in knowledge-guard readonly mode whenever a knowledge repo exists."""
+    env_knowledge = os.environ.get("KNOWLEDGE_REPO", "").strip()
+    if env_knowledge:
+        return [str(guard), "--mode", "readonly", "--"]
+    default_knowledge = Path.home() / "projects/household/knowledge"
+    if default_knowledge.is_dir():
+        return [str(guard), "--mode", "readonly", "--knowledge-repo", str(default_knowledge), "--"]
+    return []
+
+
+def build_command(backend, runner, guard, timeout, executable, target_dir, sandbox, schema, result, prompt, images):
     if backend == "agy":
         # agy's -i is --prompt-interactive; expose deduplicated parent dirs via --add-dir instead.
         command = [str(runner), timeout, executable,
@@ -123,7 +134,7 @@ def build_command(backend, runner, timeout, executable, target_dir, sandbox, sch
             command.extend(["--add-dir", str(image_dir)])
         command.extend(["-p", prompt.decode(errors="replace")])
         return command
-    command = [str(runner), timeout, executable, "exec", "--strict-config",
+    command = [str(runner), timeout, *knowledge_guard_prefix(guard), executable, "exec", "--strict-config",
                "--ignore-user-config", "--ephemeral", "-C", str(target_dir),
                "-m", "gpt-6-astra", "-c", 'model_reasoning_effort="high"',
                "-c", 'approval_policy="never"', "-c", 'features.fast_mode=true',
@@ -159,15 +170,18 @@ def main():
     # Never let a previous successful report survive a new execution failure.
     args.result.unlink(missing_ok=True)
     executable = shutil.which(os.environ.get(f"REVIEW_{backend.upper()}", backend))
-    runner = Path(__file__).resolve().with_name("with-timeout")
-    if not executable or not os.access(runner, os.X_OK):
-        print(f"review: {backend} or with-timeout not found", file=sys.stderr)
+    script_dir = Path(__file__).resolve().parent
+    runner = script_dir / "with-timeout"
+    guard = script_dir / "knowledge-guard"
+    needs_guard = backend == "codex" and bool(knowledge_guard_prefix(guard))
+    if not executable or not os.access(runner, os.X_OK) or (needs_guard and not os.access(guard, os.X_OK)):
+        print(f"review: {backend}, with-timeout, or knowledge-guard not found", file=sys.stderr)
         return 127
     with tempfile.TemporaryDirectory(prefix="review-") as tmp:
         schema = Path(tmp) / "schema.json"
         schema.write_text(json.dumps(SCHEMAS[args.kind]))
         prompt = build_prompt(args.kind, sys.stdin.buffer.read(), images, backend)
-        command = build_command(backend, runner, args.timeout, executable, args.dir,
+        command = build_command(backend, runner, guard, args.timeout, executable, args.dir,
                                 args.sandbox, schema, args.result, prompt, images)
         log_path = Path(str(args.result) + ".log")
         output_path = Path(tmp) / "agy.json"

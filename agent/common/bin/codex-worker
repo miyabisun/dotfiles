@@ -1,5 +1,10 @@
 #!/usr/bin/env python3
-"""Run Codex as a sandboxed, MCP-free implementation worker inside one worktree.
+"""Run Codex as a worktree-scoped implementation worker under knowledge-guard.
+
+Enforces OS-level read-only (`EROFS`) protection on `$KNOWLEDGE_REPO` and
+sibling repositories plus SSH isolation via `knowledge-guard`, while allowing
+worktree edits, `--image` attachments, loopback/LAN E2E (`--offline` to disable),
+and optional read-only MCP access (`--allow-mcp`).
 
 Writes verbose logs to <result>.log; exit 0 means a valid structured report
 (either ready_for_review or blocked), NOT automatic parent approval.
@@ -8,6 +13,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import pwd
 import re
 import shutil
 import subprocess
@@ -39,9 +45,9 @@ SCHEMA = obj(
 WORKER_PROMPT = """あなたは専用 worktree 内の実装専任ワーカーである。親エージェントの監督下で作業し、権限外の変更やゴールのすり替えを行ってはならない。
 厳守事項:
 - 渡された目的・方針・完了条件をすべて満たす。要件の矮小化、対になる操作や兄弟経路の省略、警告握りつぶし（#[allow] / @ts-ignore 等）、テストの削除・水増しを禁止する。
-- git commit・git push・git merge・bump-tag・task-server 更新・$KNOWLEDGE_REPO への書き込みは一切行わない（すべて親エージェントが一次情報検品後に行う）。
-- 副作用のないロジックは TDD（失敗テスト → 最小実装 → 整理）で進め、変更した責務の標準検証コマンドを worktree 内で実行する。UI/3D 変更がある場合は指示された出力先へ検品画像を保存する。
-- オフライン環境・不足ツール・未決の製品判断・権限不足で完了できない場合は、推測で誤魔化したり嘘の成功を報告せず、status="blocked" と具体的な blocker を返して止まる。
+- git commit・git push・git merge・bump-tag・task-server 更新・$KNOWLEDGE_REPO への書き込みは一切行わない（$KNOWLEDGE_REPO は OS レベルで読み取り専用保護されており、更新はすべて親エージェントが一次情報検品後に行う）。
+- 副作用のないロジックは TDD（失敗テスト → 最小実装 → 整理）で進め、変更した責務の標準検証コマンドや必要な loopback/実ブラウザ E2E を worktree 内で実行する。UI/3D 変更がある場合は指示された出力先へ検品画像を保存し、添付画像がある場合はすべて目視照合する。
+- オフライン制限・不足ツール・未決の製品判断・権限不足で完了できない場合は、推測で誤魔化したり嘘の成功を報告せず、status="blocked" と具体的な blocker を返して止まる。
 - 完了報告は指定 JSON スキーマの事実のみを返す。別提案や雑談で話を逸らさない。
 """
 
@@ -63,14 +69,51 @@ def validate(value, schema):
             validate(item, schema["items"])
 
 
-def forbidden_roots():
-    roots = []
-    env_knowledge = os.environ.get("KNOWLEDGE_REPO", "").strip()
-    if env_knowledge:
-        roots.append(Path(env_knowledge).expanduser().resolve())
-    default_knowledge = Path.home() / "projects/household/knowledge"
-    roots.append(default_knowledge.resolve())
-    return roots
+def dedupe_paths(paths):
+    seen = []
+    for path in paths:
+        if path not in seen:
+            seen.append(path)
+    return seen
+
+
+def home_dirs():
+    candidates = []
+    env_home = os.environ.get("HOME", "").strip()
+    if env_home:
+        candidates.append(Path(env_home).expanduser())
+    try:
+        candidates.append(Path(pwd.getpwuid(os.getuid()).pw_dir))
+    except KeyError:
+        pass
+    resolved = []
+    for candidate in candidates:
+        try:
+            real = candidate.resolve(strict=True)
+        except OSError:
+            continue
+        if real.is_dir():
+            resolved.append(real)
+    return dedupe_paths(resolved)
+
+
+def forbidden_roots(primary_knowledge: Path):
+    roots = [primary_knowledge]
+    for home in home_dirs():
+        roots.append((home / "projects/household/knowledge").resolve())
+    return dedupe_paths(roots)
+
+
+def projects_ro_dirs():
+    dirs = []
+    for home in home_dirs():
+        candidate = home / "projects"
+        if candidate.is_dir():
+            try:
+                dirs.append(candidate.resolve(strict=True))
+            except OSError:
+                pass
+    return dedupe_paths(dirs)
 
 
 def is_within(path: Path, root: Path) -> bool:
@@ -79,6 +122,31 @@ def is_within(path: Path, root: Path) -> bool:
         return True
     except ValueError:
         return False
+
+
+def overlaps(a: Path, b: Path) -> bool:
+    return is_within(a, b) or is_within(b, a)
+
+
+def resolve_images(raw_images, parser):
+    images = []
+    for image in raw_images:
+        if not image.is_file():
+            parser.error(f"not a file: {image}")
+        resolved = image.resolve()
+        if resolved not in images:
+            images.append(resolved)
+    return images
+
+
+def build_prompt(stdin_bytes: bytes, images: list[Path]) -> bytes:
+    prompt = (WORKER_PROMPT + "\n対象タスク・依頼:\n").encode() + stdin_bytes
+    if images:
+        if not prompt.endswith(b"\n"):
+            prompt += b"\n"
+        listing = "".join(f"- {image}\n" for image in images)
+        prompt += ("\n添付画像（すべて目視照合すること）:\n" + listing).encode()
+    return prompt
 
 
 class Parser(argparse.ArgumentParser):
@@ -92,6 +160,12 @@ def main():
     parser.add_argument("--result", required=True, type=Path, help="Output JSON path")
     parser.add_argument("--add-dir", dest="add_dirs", action="append", default=[], type=Path,
                         help="Additional writable directory (repeatable, e.g. /tmp/task-<id>)")
+    parser.add_argument("--image", dest="images", action="append", default=[], type=Path,
+                        metavar="FILE", help="Image file to attach to the initial prompt (repeatable)")
+    parser.add_argument("--offline", action="store_true",
+                        help="Disable network access inside Codex workspace-write sandbox")
+    parser.add_argument("--allow-mcp", action="store_true",
+                        help="Allow read-only access to MCP servers configured in $CODEX_HOME/config.toml")
     parser.add_argument("--model", default=os.environ.get("CODEX_WORKER_MODEL", "gpt-6.3-astra"))
     parser.add_argument("--effort", default=os.environ.get("CODEX_WORKER_EFFORT", "high"))
     parser.add_argument("--timeout", default="1800", help="Timeout in seconds (default: %(default)s)")
@@ -106,46 +180,83 @@ def main():
     if not args.model.strip() or not args.effort.strip():
         parser.error("--model and --effort must be non-empty")
 
+    raw_knowledge = os.environ.get("KNOWLEDGE_REPO", "").strip()
+    if not raw_knowledge:
+        parser.error("KNOWLEDGE_REPO must be set to an existing directory")
+    knowledge_candidate = Path(raw_knowledge).expanduser()
+    if not knowledge_candidate.is_dir():
+        parser.error(f"KNOWLEDGE_REPO is not a directory: {knowledge_candidate}")
+    primary_knowledge = knowledge_candidate.resolve(strict=True)
+
     worktree = args.dir.resolve()
     extra_dirs = []
     for extra in args.add_dirs:
         if not extra.is_dir():
             parser.error(f"not a directory: {extra}")
         extra_dirs.append(extra.resolve())
+    images = resolve_images(args.images, parser)
 
-    blocked_roots = forbidden_roots()
+    blocked_roots = forbidden_roots(primary_knowledge)
     for target in (worktree, *extra_dirs):
         for forbidden in blocked_roots:
-            if is_within(target, forbidden):
-                parser.error(f"refusing writable access inside forbidden knowledge repo: {target}")
+            if overlaps(target, forbidden):
+                parser.error(f"refusing writable access overlapping forbidden knowledge repo: {target}")
+    resolved_result = args.result.resolve()
+    for forbidden in blocked_roots:
+        if is_within(resolved_result, forbidden):
+            parser.error(f"refusing result path inside forbidden knowledge repo: {args.result}")
 
     # Never let a previous successful report survive a new execution failure.
     args.result.unlink(missing_ok=True)
     executable = shutil.which(os.environ.get("CODEX_WORKER_CODEX", "codex"))
-    runner = Path(__file__).resolve().with_name("with-timeout")
-    if not executable or not os.access(runner, os.X_OK):
-        print("codex-worker: codex or with-timeout not found", file=sys.stderr)
+    script_dir = Path(__file__).resolve().parent
+    runner = script_dir / "with-timeout"
+    guard = script_dir / "knowledge-guard"
+    if not executable or not os.access(runner, os.X_OK) or not os.access(guard, os.X_OK):
+        print("codex-worker: codex, with-timeout, or knowledge-guard not found", file=sys.stderr)
         return 127
 
     with tempfile.TemporaryDirectory(prefix="codex-worker-") as tmp:
         schema = Path(tmp) / "schema.json"
         schema.write_text(json.dumps(SCHEMA))
-        prompt = (WORKER_PROMPT + "\n対象タスク・依頼:\n").encode() + sys.stdin.buffer.read()
-        command = [
-            str(runner), args.timeout, executable, "exec",
-            "--strict-config", "--ignore-user-config", "--ephemeral",
+        prompt = build_prompt(sys.stdin.buffer.read(), images)
+
+        command = [str(runner), args.timeout, str(guard), "--mode", "readonly"]
+        for ro_dir in projects_ro_dirs():
+            command.extend(["--ro-dir", str(ro_dir)])
+        for rw_dir in dedupe_paths([worktree, *extra_dirs]):
+            command.extend(["--rw-dir", str(rw_dir)])
+        command.extend(["--", executable, "exec"])
+
+        if args.allow_mcp:
+            command.extend([
+                "--ephemeral",
+                "-c", "features.hooks=false",
+                "-c", "notify=[]",
+            ])
+        else:
+            command.extend([
+                "--strict-config",
+                "--ignore-user-config",
+                "--ephemeral",
+            ])
+
+        net_value = "false" if args.offline else "true"
+        command.extend([
             "-C", str(worktree),
             "-m", args.model,
             "-c", f'model_reasoning_effort="{args.effort}"',
             "-c", 'approval_policy="never"',
-            "-c", "sandbox_workspace_write.network_access=false",
+            "-c", f"sandbox_workspace_write.network_access={net_value}",
             "-s", "workspace-write",
             "--color", "never",
             "--output-schema", str(schema),
             "-o", str(args.result),
-        ]
+        ])
         for extra in extra_dirs:
             command.extend(["--add-dir", str(extra)])
+        for image in images:
+            command.extend(["-i", str(image)])
         command.append("-")
 
         log_path = Path(str(args.result) + ".log")
