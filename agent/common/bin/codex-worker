@@ -78,6 +78,14 @@ WORKER_PROMPT = """あなたは専用 worktree 内の実装専任ワーカーで
 - 完了報告は指定 JSON スキーマの事実のみを返す。別提案や雑談で話を逸らさない。
 """
 
+READONLY_WORKER_PROMPT = """あなたは読み取り専用の調査・分析ワーカーである。対象ディレクトリは OS レベルで読み取り専用に保護されており、ファイルを一切変更してはならない。
+厳守事項:
+- 実コード・設定・ログ・テスト・添付画像などの一次情報を直接確認し、根拠となるファイルパス・行番号・具体的な事実を summary に簡潔にまとめる。
+- ファイル変更は行わず、changed_files は空配列 [] にする。
+- 権限不足や情報不足で調査を完了できない場合は推測で埋めず、status="blocked" と具体的な blocker を返して止まる。
+- 完了報告は指定 JSON スキーマの事実のみを返す。別提案や雑談で話を逸らさない。
+"""
+
 
 def validate(value, schema):
     """Validate the closed JSON schema subset used by codex-worker."""
@@ -177,7 +185,8 @@ def forbidden_roots(primary_knowledge: Path):
     return dedupe_paths(all_roots)
 
 
-def validate_output_path(path: Path, blocked_roots: list[Path], parser, label: str) -> None:
+def validate_output_path(path: Path, blocked_roots: list[Path], parser, label: str,
+                         reason: str = "forbidden knowledge repo") -> None:
     """Reject output paths whose resolved path or resolved parent overlaps protected roots."""
     try:
         resolved_self = path.resolve()
@@ -187,7 +196,7 @@ def validate_output_path(path: Path, blocked_roots: list[Path], parser, label: s
     for candidate in (resolved_self, resolved_parent):
         for forbidden in blocked_roots:
             if is_within(candidate, forbidden):
-                parser.error(f"refusing {label} path inside forbidden knowledge repo: {path}")
+                parser.error(f"refusing {label} path inside {reason}: {path}")
 
 
 def format_toml_key(key: str) -> str:
@@ -284,8 +293,9 @@ def resolve_images(raw_images, parser):
     return images
 
 
-def build_prompt(stdin_bytes: bytes, images: list[Path]) -> bytes:
-    prompt = (WORKER_PROMPT + "\n対象タスク・依頼:\n").encode() + stdin_bytes
+def build_prompt(stdin_bytes: bytes, images: list[Path], read_only: bool = False) -> bytes:
+    header = READONLY_WORKER_PROMPT if read_only else WORKER_PROMPT
+    prompt = (header + "\n対象タスク・依頼:\n").encode() + stdin_bytes
     if images:
         if not prompt.endswith(b"\n"):
             prompt += b"\n"
@@ -307,17 +317,23 @@ def main():
                         help="Additional writable directory (repeatable, e.g. /tmp/task-<id>)")
     parser.add_argument("--image", dest="images", action="append", default=[], type=Path,
                         metavar="FILE", help="Image file to attach to the initial prompt (repeatable)")
+    parser.add_argument("--read-only", action="store_true",
+                        help="Run in read-only investigation mode without mounting target writable")
     parser.add_argument("--offline", action="store_true",
                         help="Disable network access inside Codex workspace-write sandbox")
     parser.add_argument("--allow-mcp", action="store_true",
                         help="Allow read-only access to MCP servers configured in $CODEX_HOME/config.toml")
     parser.add_argument("--model", default=os.environ.get("CODEX_WORKER_MODEL", "gpt-6.3-astra"))
-    parser.add_argument("--effort", default=os.environ.get("CODEX_WORKER_EFFORT", "high"))
+    parser.add_argument("--effort", default=os.environ.get("CODEX_WORKER_EFFORT", "medium"))
     parser.add_argument("--timeout", default="1800", help="Timeout in seconds (default: %(default)s)")
     args = parser.parse_args()
 
     if not args.dir.is_dir():
         parser.error(f"not a directory: {args.dir}")
+    if args.read_only and args.add_dirs:
+        parser.error("--add-dir cannot be used with --read-only")
+    if args.read_only and args.offline:
+        parser.error("--offline cannot be used with --read-only")
     if not args.result.parent.is_dir() or args.result.is_dir():
         parser.error(f"invalid result path: {args.result}")
     if not re.fullmatch(r"[1-9][0-9]*", args.timeout):
@@ -342,15 +358,19 @@ def main():
     images = resolve_images(args.images, parser)
 
     blocked_roots = forbidden_roots(primary_knowledge)
-    for target in (worktree, *extra_dirs):
-        for forbidden in blocked_roots:
-            if overlaps(target, forbidden):
-                parser.error(f"refusing writable access overlapping forbidden knowledge repo: {target}")
+    if not args.read_only:
+        for target in (worktree, *extra_dirs):
+            for forbidden in blocked_roots:
+                if overlaps(target, forbidden):
+                    parser.error(f"refusing writable access overlapping forbidden knowledge repo: {target}")
     log_path = Path(str(args.result) + ".log")
     if log_path.is_dir():
         parser.error(f"invalid result log path: {log_path}")
     validate_output_path(args.result, blocked_roots, parser, "result")
     validate_output_path(log_path, blocked_roots, parser, "result log")
+    if args.read_only:
+        validate_output_path(args.result, [worktree], parser, "result", "read-only target directory")
+        validate_output_path(log_path, [worktree], parser, "result log", "read-only target directory")
 
     mcp_overrides: list[str] = []
     if args.allow_mcp:
@@ -372,13 +392,15 @@ def main():
     with tempfile.TemporaryDirectory(prefix="codex-worker-") as tmp:
         schema = Path(tmp) / "schema.json"
         schema.write_text(json.dumps(SCHEMA))
-        prompt = build_prompt(sys.stdin.buffer.read(), images)
+        prompt = build_prompt(sys.stdin.buffer.read(), images, read_only=args.read_only)
 
         command = [str(runner), args.timeout, str(guard), "--mode", "readonly"]
-        for ro_dir in projects_ro_dirs():
+        ro_dirs = dedupe_paths([*projects_ro_dirs(), worktree]) if args.read_only else projects_ro_dirs()
+        for ro_dir in ro_dirs:
             command.extend(["--ro-dir", str(ro_dir)])
-        for rw_dir in dedupe_paths([worktree, *extra_dirs]):
-            command.extend(["--rw-dir", str(rw_dir)])
+        if not args.read_only:
+            for rw_dir in dedupe_paths([worktree, *extra_dirs]):
+                command.extend(["--rw-dir", str(rw_dir)])
         command.extend(["--", executable, "exec"])
 
         if args.allow_mcp:
@@ -397,14 +419,18 @@ def main():
                 "--ephemeral",
             ])
 
-        net_value = "false" if args.offline else "true"
+        sandbox_mode = "read-only" if args.read_only else "workspace-write"
         command.extend([
             "-C", str(worktree),
             "-m", args.model,
             "-c", f'model_reasoning_effort="{args.effort}"',
             "-c", 'approval_policy="never"',
-            "-c", f"sandbox_workspace_write.network_access={net_value}",
-            "-s", "workspace-write",
+        ])
+        if not args.read_only:
+            net_value = "false" if args.offline else "true"
+            command.extend(["-c", f"sandbox_workspace_write.network_access={net_value}"])
+        command.extend([
+            "-s", sandbox_mode,
             "--color", "never",
             "--output-schema", str(schema),
             "-o", str(args.result),

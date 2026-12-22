@@ -2,9 +2,9 @@
 name: task-work
 description: >-
   開発・不具合修正・リファクタリング・機能削減の依頼を既定で task-server へ自動起票して完走し、
-  既存の ready タスクの一括消化も担う。実行ルートは「Neon一括（self サブエージェント）」と
-  「拘束Astra（codex-worker）」の 2 系統から選べる。相談・調査のみや「タスクだけ作って」では着工せず、
-  「タスク化せずそのまま直して」と明示された場合のみ deliver へ直行する。
+  既存の ready タスクの一括消化も担う。Gemini（Neon / Carbon）はオーケストレーション専任とし、
+  作業担当は既定で「拘束Astra（codex-worker・Astra medium）」、「Neon一括」は明示指定・利用不可時のみの例外ルートとする。
+  相談・調査のみや「タスクだけ作って」では着工せず、「タスク化せずそのまま直して」と明示された場合のみ deliver へ直行する。
 ---
 
 # task-work
@@ -28,15 +28,21 @@ description: >-
 
 着手前に `task_list(ready_only=true)` で `ready` タスクを確認する（再開時は `wip` と残存 `task-*` worktree も確認）。`game` タグ（Windows 専用）のタスクと人の手が必要な作業は今回の対象から外し、最後に報告する。
 
-## 実行ルートの選択（`Neon一括` / `拘束Astra`）
+## 実行ルートの選択（`拘束Astra` 既定 / `Neon一括` 例外）
 
-各タスクは `Neon一括` と `拘束Astra` の 2 ルートから 1 つを選んで実行し、着手時に選んだルートを 1 行で明示する。
+Antigravity（Gemini Neon / Carbon）の親はオーケストレーション専任（要件整理・起票・設計判断・作業指示・一次検品・`review --from agy`・commit / merge / push / `bump-tag`・`task-server` と `$KNOWLEDGE_REPO` の更新・最小限の外部操作）とし、既定で Antigravity サブエージェント（`self` / `research`）を起さない。大規模な事前コード調査も `codex-worker --read-only`（Astra `medium`）へ委譲する。
 
-`Neon一括` では、親が毎回新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。外部ダウンロード・環境導入・他ホスト SSH（`homeserver` / `studio`）・ネットワークが必要な作業に適する。
+各タスクは `拘束Astra`（既定）と `Neon一括`（例外）からルートを選び、着手時に選んだルートを 1 行で明示する。
 
-`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（GPT-6.3-Astra）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
+`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra`・`--effort medium`）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server`・`$KNOWLEDGE_REPO` 更新は親が専有する。
 
-ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）・`$KNOWLEDGE_REPO` 更新など worktree 外の永続変更が前提のタスクは `Neon一括` を選び、それ以外のローカル完結タスク（3D 造形・UI 実画面 E2E を含む）は親が Antigravity かつ `~/.local/bin/codex-worker` が使える場合に `拘束Astra`、それ以外は `Neon一括` を選ぶ。
+`Neon一括` は例外ルートであり、親が新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。
+
+ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、親が Antigravity かつ `~/.local/bin/codex-worker` が使える環境では **原則すべて `拘束Astra`（既定 `medium`）** を選ぶ。
+
+外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）・`$KNOWLEDGE_REPO` 更新を含むタスクも、丸ごと `Neon一括` へ逃がさない。worktree 内のコード実装・テスト・ローカル検証は `拘束Astra` が担当し、worktree 外の最小操作（SSH 配備・依存導入・`$KNOWLEDGE_REPO` 更新）だけ親が直接実行する。worktree にコード変更が無い純粋な運用・`$KNOWLEDGE_REPO` 作業だけは、新規サブエージェントを起さず親が直接処理する。`codex-worker` が使えない環境だけ `Neon一括` を使う。
+
+高難度タスク（タグ `effort:high` 等）や `medium` で同一欠陥を突破できない再試行では、Antigravity へ戻さず `codex-worker --effort high` へ引き上げる。
 
 ## 統括・検品モード（親エージェント）
 
@@ -48,7 +54,7 @@ description: >-
 
 `task-work の 1 件実装モードで対象タスク <id> を専用 worktree 上に実装・検証・commit し、証跡を返せ。再起票・merge・bump-tag・done 更新は行うな。user に質問せず、判断不能な点は理由を返せ。変更した責務の標準検証（lint/test/build・UI/3D 実描画確認）は本文に明記がなくても必須とし、無関係な領域の調査は行わない。`
 
-`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。参照画像や検品対象画像を渡すときは `--image <FILE>` を繰り返し指定し、LAN 上の読み取り専用 MCP 参照が必要なタスクだけ `--allow-mcp`（オフライン固定が必要なら `--offline`）を付ける。`worker-result.json` が `status: "blocked"` を返した場合、外部環境導入や他ホスト操作が原因なら親が必要な前提工程を引き取るか `Neon一括` へ切り替えて完走する。製品判断の不足なら `blocked` 理由を報告して止まる。
+`拘束Astra` の場合は親が `task_get(id)` を読み、`task_move(id, to="wip", expected_status="ready")` で着手する（競合したら対象外として報告）。親が対象 repo を `git fetch origin` し、最新既定ブランチから専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）と検品出力先（`/tmp/task-<id>/`）を作る。タスク本文（目的・方針・完了条件と、必要なら参照画像・ベース素材の読み取り専用パスおよび `/tmp/task-<id>/` への画像・生メトリクス出力指示）を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>`（既定 `--effort medium`、`effort:high` 指定時のみ `--effort high`）を実行する。参照画像や検品対象画像を渡すときは `--image <FILE>` を繰り返し指定し、LAN 上の読み取り専用 MCP 参照が必要なタスクだけ `--allow-mcp`（オフライン固定が必要なら `--offline`）を付ける。`worker-result.json` が `status: "blocked"` を返した場合、外部環境導入や他ホスト操作など sandbox 制約が原因なら親が必要な前提工程だけ引き取って同じ worktree で `codex-worker` を再実行し、完了まで進める（`Neon一括` へ逃げない）。製品判断の不足なら `blocked` 理由を報告して止まる。
 
 ### 2. Merge 前の一次情報検品（Pre-Merge Gate）
 
@@ -60,13 +66,13 @@ description: >-
 
 UI や 3D 造形・画像/動画等の生成成果物が関わる変更では、ワーカー提出の縮小まとめ画像を鵜呑みにしない。親自身が `/tmp/task-<id>/` 等の実成果物、JSON 等の生メトリクス実値、基準素材（ベース素体・元入力画像等）との主要部位クローズアップ並列比較を一次確認し、[design-context](../design-context/SKILL.md) §4 および [deliver](../deliver/SKILL.md) §4 の不合格基準に該当しないか確かめる。通信正常性（HTTP 200・`console.error = 0`・周辺バグ修正）をもって成果物本体の検品を代替することを禁止する。
 
-さらに該当する変更では [deliver](../deliver/SKILL.md) §5.2 の独立クリーンコンテキスト反証検品（画像がある時は `review --image <FILE>` 添付、または読み取り専用サブエージェント）を必ず実施し、指摘を実コード・実成果物と照合する。
+さらに該当する変更では [deliver](../deliver/SKILL.md) §5.2 の独立クリーンコンテキスト反証検品（Antigravity 親かつ `review` が使える環境では Antigravity サブエージェントではなく `~/.local/bin/review --from agy`〔画像がある時は `--image <FILE>` 添付〕を優先）を必ず実施し、指摘を実コード・実成果物と照合する。
 
-`拘束Astra` でクロスチェックするときは、ファイルを変更せずに仕様・実コード・テストを行単位で照合し、既存の不具合や構造上の矛盾を探すよう指示する。今回の変更で実際に起きる不具合や矛盾を指摘していれば採用し、基盤全般の強化・網羅的な調査・機能追加が依頼の範囲を超える場合は完了条件に加えず必要なら別タスクにする。タスクや仕様に転記する前、または実装を採用する前に、独自の言い換えや過度な略語を既存コード・UI・会話の用語に戻す。外部実機の挙動を上流ソースから推測した指摘は、採用前に親が実機に導入済みのバージョンで確かめる。
+`拘束Astra` でクロスチェックや事前調査をするときは、`codex-worker --read-only` を使い、ファイルを変更せずに仕様・実コード・テストを行単位で照合させる。今回の変更で実際に起きる不具合や矛盾を指摘していれば採用し、基盤全般の強化・網羅的な調査・機能追加が依頼の範囲を超える場合は完了条件に加えず必要なら別タスクにする。タスクや仕様に転記する前、または実装を採用する前に、独自の言い換えや過度な略語を既存コード・UI・会話の用語に戻す。外部実機の挙動を上流ソースから推測した指摘は、採用前に親が実機に導入済みのバージョンで確かめる。
 
 ### 3. 合否判定と統合
 
-不合格の場合は既定ブランチへ統合せず、具体的な欠陥箇所と修正条件を書いた指示で同じ worktree ブランチを直させる（`Neon一括` は新規サブエージェント、`拘束Astra` は同じ worktree で `codex-worker` 再実行）。同じ欠陥で 2 回連続不合格なら無限ループを止め、worktree を片付けて `task_append(..., status="blocked")` に理由と再開条件を残す。
+不合格の場合は既定ブランチへ統合せず、具体的な欠陥箇所と修正条件を書いた指示で同じ worktree ブランチを直させる（`拘束Astra` は同じ worktree で `codex-worker` 再実行。難所なら `--effort high` へ引き上げ、`Neon一括` は新規サブエージェント）。同じ欠陥で 2 回連続不合格なら無限ループを止め、worktree を片付けて `task_append(..., status="blocked")` に理由と再開条件を残す。
 
 合格の場合は `拘束Astra` なら親が worktree の差分を [git](../git/SKILL.md) に従って `task/<id>` へ commit する。そのうえで [git](../git/SKILL.md) の merge 手順で既定ブランチへ fast-forward 統合・push し、worktree と `/tmp/task-<id>*` の一時証跡を片付け、次の形式で `task_append(id, text=..., status="done", expected_status="wip")` を記録して閉じる。
 

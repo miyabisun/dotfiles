@@ -91,8 +91,13 @@ if os.environ.get("RUN_PROBES") == "1":
     other = pathlib.Path(os.environ["PROBE_OTHER"])
     sock_target = os.environ["PROBE_SOCK"]
     probe["knowledge_read"] = (k / "MEMORY.md").read_text()
-    (wt / "edited.txt").write_text("from-worker\\n")
-    probe["worktree_write"] = True
+    try:
+        (wt / "edited.txt").write_text("from-worker\\n")
+        probe["worktree_write"] = True
+        probe["worktree_write_errno"] = 0
+    except OSError as exc:
+        probe["worktree_write"] = False
+        probe["worktree_write_errno"] = exc.errno
     try:
         (k / "tamper.md").write_text("bad")
         probe["knowledge_create_errno"] = 0
@@ -188,7 +193,7 @@ sys.exit(int(os.environ.get("STATUS", "0")))
         self.assertEqual(args[args.index("-C") + 1], str(self.worktree.resolve()))
         self.assertEqual(args[args.index("-s") + 1], "workspace-write")
         self.assertEqual(args[args.index("-m") + 1], "gpt-6.3-astra")
-        self.assertIn('model_reasoning_effort="high"', args)
+        self.assertIn('model_reasoning_effort="medium"', args)
         self.assertIn('approval_policy="never"', args)
         self.assertIn("sandbox_workspace_write.network_access=true", args)
         self.assertEqual(args[args.index("--add-dir") + 1], str(self.artifacts.resolve()))
@@ -484,12 +489,46 @@ url = "http://homeserver/custom"
                 self.assertNotEqual(run.returncode, 0)
                 self.assertFalse(self.result.exists())
 
+    def test_read_only_mode_mounts_target_ro_and_rejects_write_options(self):
+        run = self.run_worker("--read-only", stdin="Investigate auth flow\n", RUN_PROBES="1")
+        self.assertEqual(run.returncode, 0, run.stderr)
+
+        capture = json.loads(self.capture.read_text())
+        args = capture["args"]
+        self.assertEqual(capture["guard_mode"], "readonly")
+        self.assertEqual(args[args.index("-s") + 1], "read-only")
+        self.assertIn('model_reasoning_effort="medium"', args)
+        self.assertNotIn("sandbox_workspace_write.network_access=true", args)
+        self.assertNotIn("sandbox_workspace_write.network_access=false", args)
+        self.assertIn("読み取り専用", capture["prompt"])
+        self.assertIn("Investigate auth flow\n", capture["prompt"])
+        self.assertEqual(capture["probe"]["worktree_write_errno"], 30)  # EROFS
+        self.assertEqual(capture["probe"]["knowledge_create_errno"], 30)
+
+        for bad_args in (
+            ["--read-only", "--add-dir", str(self.artifacts)],
+            ["--read-only", "--offline"],
+        ):
+            with self.subTest(bad_args=bad_args):
+                self.capture.unlink(missing_ok=True)
+                bad = self.run_worker(*bad_args)
+                self.assertEqual(bad.returncode, 2)
+                self.assertFalse(self.capture.exists())
+
+        self.capture.unlink(missing_ok=True)
+        in_ro_result = subprocess.run(
+            [str(WORKER), str(self.worktree), "--read-only", "--result", str(self.worktree / "out.json")],
+            input="task", text=True, capture_output=True, env=self.env,
+        )
+        self.assertEqual(in_ro_result.returncode, 2)
+        self.assertFalse(self.capture.exists())
+
     def test_model_and_effort_overrides(self):
-        run = self.run_worker("--model", "gpt-6-astra", "--effort", "medium")
+        run = self.run_worker("--model", "gpt-6-astra", "--effort", "high")
         self.assertEqual(run.returncode, 0, run.stderr)
         args = json.loads(self.capture.read_text())["args"]
         self.assertEqual(args[args.index("-m") + 1], "gpt-6-astra")
-        self.assertIn('model_reasoning_effort="medium"', args)
+        self.assertIn('model_reasoning_effort="high"', args)
 
         run2 = self.run_worker(CODEX_WORKER_MODEL="custom-model", CODEX_WORKER_EFFORT="low")
         self.assertEqual(run2.returncode, 0, run2.stderr)

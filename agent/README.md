@@ -39,7 +39,7 @@ agent/
 
 共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。`$KNOWLEDGE_REPO` は `~/.local/bin/knowledge-guard` により `readonly`（既定・`bwrap` の `EROFS` と SSH/age/`secrets`/トークン等の資格情報隔離）と `--mode write`（親の更新・lint・push 用）の 2 権限で保護する。
 
-別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)、worktree 限定の実装委譲は `~/.local/bin/codex-worker`（`knowledge-guard` 配下・`workspace-write`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は `knowledge-guard` 配下の Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
+別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)（既定 `codex` / Astra `medium`）、worktree 限定の実装・調査委譲は `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra` `medium`・`knowledge-guard` 配下・`workspace-write` または `--read-only`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は `knowledge-guard` 配下の Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
 
 ### MCP サーバーの管理
 
@@ -55,7 +55,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 | 中核と配達 | [git](common/skills/git/SKILL.md) | 1 行英語 Conventional Commits、feature branch の rebase、既定ブランチへの fast-forward merge と worktree 片付け |
 | 中核と配達 | [bump-tag](common/skills/bump-tag/SKILL.md) | `~/.local/bin/bump-tag` による決定論的な SemVer 更新・tag・push と Release CI 完了確認 |
 | タスク運用 | [task-creator](common/skills/task-creator/SKILL.md) | 対象コード確認のうえ、手続き確認に留まらず成果物の中身を縛る観測可能な完了条件を持つタスクを `task-server` へ登録する |
-| タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。`Neon一括`（新規 `self` サブエージェント）と `拘束Astra`（`codex-worker`）から選べ、親が merge 前に中核コード全読・テスト・生メトリクス・基準素材との近接並列比較・`deliver` §5.2 の独立反証検品を通して具体的な検品証跡を記録してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る |
+| タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。Gemini（Neon / Carbon）はオーケストレーション専任、作業担当は既定で `拘束Astra`（`codex-worker`・Astra `medium`、`Neon一括` は例外）とし、親が merge 前に中核コード全読・テスト・生メトリクス・基準素材との近接並列比較・`deliver` §5.2 の独立反証検品（`review --from agy`）を通して具体的な検品証跡を記録してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る |
 | タスク運用 | [herdr-pane](common/skills/herdr-pane/SKILL.md) | 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定 |
 | UI 設計と実測 | [design-context](common/skills/design-context/SKILL.md) | 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合 |
 | UI 設計と実測 | [frontend-design](common/skills/frontend-design/SKILL.md) | Web UI 実装、3 層テスト（単体 / `happy-dom` / `chrome-headless-shell` 単一ブラウザ）、横溢れ等の数値実測 |
