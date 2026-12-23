@@ -24,7 +24,7 @@ import tomllib
 TOML_BARE_KEY_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 READONLY_MCP_TOOLS: dict[str, tuple[str, ...]] = {
     "home_dock": ("dock_servers", "dock_service"),
-    "task_server": ("task_get", "task_list", "task_search"),
+    "task_server": ("task_get", "task_list", "task_search", "epic_get", "epic_list"),
     "service_ledger": ("service_get", "service_search"),
     "todo_list": ("todo_get", "todo_list"),
     "report_server": ("report_help",),

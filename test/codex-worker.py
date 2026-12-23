@@ -300,7 +300,7 @@ url = "http://homeserver/custom"
 
         overrides = [args_mcp[i + 1] for i, v in enumerate(args_mcp[:-1]) if v == "-c"]
         self.assertIn(
-            'mcp_servers.task_server.enabled_tools=["task_get", "task_list", "task_search"]',
+            'mcp_servers.task_server.enabled_tools=["task_get", "task_list", "task_search", "epic_get", "epic_list"]',
             overrides,
         )
         self.assertIn('mcp_servers.home_dock.enabled_tools=["dock_servers"]', overrides)

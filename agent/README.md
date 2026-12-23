@@ -54,7 +54,9 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 | 中核と配達 | [deliver](common/skills/deliver/SKILL.md) | 開発・修正・リファクタリング・機能削減を一貫して完走し、実物検品基準（3D・生成メディアの近接並列比較とパラメータ飽和検査を含む）と独立クリーンコンテキスト反証検品を定める中核プロトコル |
 | 中核と配達 | [git](common/skills/git/SKILL.md) | 1 行英語 Conventional Commits、feature branch の rebase、既定ブランチへの fast-forward merge と worktree 片付け |
 | 中核と配達 | [bump-tag](common/skills/bump-tag/SKILL.md) | `~/.local/bin/bump-tag` による決定論的な SemVer 更新・tag・push と Release CI 完了確認 |
-| タスク運用 | [task-creator](common/skills/task-creator/SKILL.md) | 対象コード確認のうえ、手続き確認に留まらず成果物の中身を縛る観測可能な完了条件を持つタスクを `task-server` へ登録する |
+| タスク運用 | [idea](common/skills/idea/SKILL.md) | 未定の案を記録・調査し、Epic やタスクに切り出した後は元の案に未定の部分だけを残す |
+| タスク運用 | [epic](common/skills/epic/SKILL.md) | 大目標や複数プロジェクトにまたがる計画を記録し、子タスクへの分割から進捗確認、人間による最終検収までを扱う |
+| タスク運用 | [task-creator](common/skills/task-creator/SKILL.md) | 対象コードを確認し、1 プロジェクトごとに成果を確かめられる完了条件を定めてタスクを登録する |
 | タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。Gemini（Neon / Carbon）はオーケストレーション専任、作業担当は既定で `拘束Astra`（`codex-worker`・Astra `medium`、`Neon一括` は例外）とし、親が merge 前に中核コード全読・テスト・生メトリクス・基準素材との近接並列比較・`deliver` §5.2 の独立反証検品（`review --from agy`）を通して具体的な検品証跡を記録してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る |
 | タスク運用 | [herdr-pane](common/skills/herdr-pane/SKILL.md) | 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定 |
 | UI 設計と実測 | [design-context](common/skills/design-context/SKILL.md) | 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合 |
