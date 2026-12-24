@@ -39,6 +39,11 @@ def write(root, data):
     os.replace(out.name, receipt(root))
 
 
+def invocation_digest(cwd, argv):
+    # Neither paths nor arguments can contain NUL, so empty arguments stay distinct.
+    return hashlib.sha256(b"\0".join(os.fsencode(part) for part in (cwd, *argv))).hexdigest()
+
+
 def digest(root):
     result = hashlib.sha256()
     for name in sorted(set(git(root, "ls-files", "-co", "--exclude-standard", "-z").split(b"\0")) - {b""}):
@@ -146,7 +151,8 @@ def main():
     if sys.argv[1:] == ["hook"]:
         print(json.dumps(hook(json.load(sys.stdin)), ensure_ascii=False))
         return 0
-    root = root_at(Path.cwd())
+    cwd = Path.cwd()
+    root = root_at(cwd)
     saved = read(root)
     if sys.argv[1:] == ["pause"]:
         saved["status"] = "paused"
@@ -162,17 +168,25 @@ def main():
         saved["status"] = "finished"
         write(root, saved)
         return 0
-    if sys.argv[1:3] != ["run", "--"] or len(sys.argv) < 4:
-        raise ValueError("usage: agent-test run -- <test command> | pause | finish | hook")
+    if len(sys.argv) < 4 or sys.argv[1] not in ("run", "verify") or sys.argv[2] != "--":
+        raise ValueError("usage: agent-test (run|verify) -- <test command> | pause | finish | hook")
+    argv = sys.argv[3:]
+    invocation = invocation_digest(cwd, argv)
+    if sys.argv[1] == "verify":
+        if (not isinstance(saved, dict) or saved.get("status") != "passed"
+                or saved.get("root") != str(root) or saved.get("invocation") != invocation
+                or saved.get("digest") != digest(root)):
+            raise ValueError("現在の作業内容・実行ディレクトリ・コマンドに一致する成功記録がありません。")
+        return 0
     saved["status"] = "failed"
     write(root, saved)
     before = digest(root)
-    result = subprocess.run(sys.argv[3:])
+    result = subprocess.run(argv)
     if result.returncode:
         return result.returncode
     if before != digest(root):
         raise ValueError("検証中にファイルが変わりました。再実行してください。")
-    saved.update(status="passed", digest=before)
+    saved.update(status="passed", digest=before, invocation=invocation)
     write(root, saved)
     return 0
 

@@ -14,7 +14,7 @@ knowledge には以下の同期・配達手順を適用しない。AI は照会�
 
 - **既定ブランチの解決**: `main` や `master` と決め打ちせず、`git symbolic-ref refs/remotes/origin/HEAD` など remote が申告する値から解決する。解決できなければ推測せず報告して止まる。
 - **作業前の同期と保護**: 変更前に作業ツリー・現在ブランチ・upstream を確認し、`git fetch origin` で最新化する。他者の未コミット変更を巻き込まず、未送信の commit を捨てない。
-- **コミット前の検査**: 対象 repo の formatter・linter・テスト・build（[deliver](../deliver/SKILL.md) の検証ゲート）を通していない差分、検証後に編集した差分は commit しない。
+- **コミット前の検査**: 対象 repo の formatter・linter・テスト・build（[deliver](../deliver/SKILL.md) §4）を通していない差分、検証後に編集した差分は commit しない。
 - **コミットメッセージ**: 常に**英語 1 行のみ**（Conventional Commits 形式、例: `feat: ...`, `fix: ...`, `refactor: ...`、目安 50 字・最大 72 字、本文なし）。変更固有の背景は必要に応じて元タスクに残す。
 - **push まで完走**: 通常の完了は commit を remote へ push するまで（ローカル限定・push 保留が明示された場合を除く）。push の追加許可は待たない。既定は今いるブランチへ積み、既定ブランチへ直接 commit してよい。新規ブランチや worktree を切った側が統合と削除まで責任を持つ。
 
@@ -24,7 +24,7 @@ feature branch の遅れを見つけたとき、明示依頼されたとき、�
 
 1. `git fetch origin` で最新化し、既定ブランチ `<default>` を解決する。既に `origin/<default>` の先端に載っていれば何もしない。
 2. feature branch 上で `git rebase origin/<default>` を実行する（merge commit は作らない）。
-3. **コンフリクトが無い場合**: 追加のテストやレビューは回さず完了する。remote に push 済みのブランチなら `git push --force-with-lease` で更新する（並行更新で拒否されたら `--force` せず 1 からやり直す）。
+3. **コンフリクトが無い場合**: 既に検証した内容と実行条件が一致する場合は結果を再利用する。内容が変わったら [deliver](../deliver/SKILL.md) §4 に従って標準検証を行い、重なった変更の影響を確認する。remote に push 済みのブランチなら `git push --force-with-lease` で更新する（並行更新で拒否されたら `--force` せず 1 からやり直す）。
 4. **コンフリクトが出た場合**:
    - import 順・隣接行追加など**外から見える挙動が変わらない機械的衝突**はその場で解消し、影響する実行可能コードの既存テストを通す（remote に push 済みなら `--force-with-lease` で更新する）。
    - **2 つの仕様が両立せず製品判断になる衝突**は勝手に片方を採用せず、`git rebase --abort` で元に戻して選択肢と影響をユーザーへ返す。

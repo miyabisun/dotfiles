@@ -61,7 +61,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 | タスク運用 | [idea](common/skills/idea/SKILL.md) | 未定の案を記録・調査し、Epic やタスクに切り出した後は元の案に未定の部分だけを残す |
 | タスク運用 | [epic](common/skills/epic/SKILL.md) | 大目標や複数プロジェクトにまたがる計画を記録し、子タスクへの分割から進捗確認、人間による最終検収までを扱う |
 | タスク運用 | [task-creator](common/skills/task-creator/SKILL.md) | 対象コードを確認し、1 プロジェクトごとに成果を確かめられる完了条件を定めてタスクを登録する |
-| タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 開発依頼の自動起票→完走と既存 `ready` タスクの一括消化を担う。Gemini（Neon / Carbon）はオーケストレーション専任、作業担当は既定で `拘束Astra`（`codex-worker`・Astra `medium`、`Neon一括` は例外）とし、親が merge 前に中核コード全読・テスト・生メトリクス・基準素材との近接並列比較・`deliver` §5.2 の独立反証検品（`review --from agy`）を通して具体的な検品証跡を記録してから統合し、対象 repo 完了時にまとめて `bump-tag` を切る |
+| タスク運用 | [task-work](common/skills/task-work/SKILL.md) | 起票から統合・リリース・完了確認までを管理する。Gemini は統括、作業担当は既定で拘束Astra。親の読解範囲と独立検品の要否は [deliver](common/skills/deliver/SKILL.md) §1 の軽微・通常・高リスクの区分に従う |
 | タスク運用 | [herdr-pane](common/skills/herdr-pane/SKILL.md) | 現在の Herdr pane / タブ名の確認・命名と `task-work` / `task-creator` の対象推定 |
 | UI 設計と実測 | [design-context](common/skills/design-context/SKILL.md) | 共通デザイン原本（`$KNOWLEDGE_REPO/rules/design-system.md`）と製品 `DESIGN.md` に基づく画面構成契約（Design Contract）・整頓の 5 原則・完了時の視覚 Red Flags 反証照合 |
 | UI 設計と実測 | [frontend-design](common/skills/frontend-design/SKILL.md) | Web UI 実装、3 層テスト（単体 / `happy-dom` / `chrome-headless-shell` 単一ブラウザ）、横溢れ等の数値実測 |
@@ -84,7 +84,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 
 ## テスト確認（`agent-test`）
 
-Codex の `~/.codex/hooks.json`（PreToolUse / Stop）へ `agent-test hook` を登録し、`agent-test run -- <検証コマンド>`（この repo では `agent-test run -- bin/check`）の通過記録が無い直接 `git commit` や未検証終了をブロックする。中断時は `agent-test pause`、統合済み worktree を削除する直前は `agent-test finish` を使う。
+Codex の `~/.codex/hooks.json`（PreToolUse / Stop）へ `agent-test hook` を登録し、未検証のままの直接 `git commit` や作業終了を防ぐ。この repo の検証は `agent-test run -- ./bin/check` で実行する。親は同じ worktree で `agent-test verify -- ./bin/check` を実行すると、直近の成功記録と内容・実行ディレクトリ・引数の一致を照合できる。`verify` は検証コマンドを実行せず、記録も更新しない。`run` は毎回実行する。環境と外部依存、実物の結果は [deliver](common/skills/deliver/SKILL.md) §4 に従って別途確認する。中断時は `agent-test pause`、統合済み worktree を削除する直前は `agent-test finish` を使う。
 
 ## Markdown lint（`yomiyasu-lint`）
 

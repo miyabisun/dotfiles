@@ -31,8 +31,8 @@ class AgentTest(unittest.TestCase):
         return subprocess.run(["git", *args], cwd=self.repo, env=self.env,
                               check=True, capture_output=True, text=True)
 
-    def invoke(self, *args, event=None):
-        return subprocess.run(["python3", str(TOOL), *args], cwd=self.repo, env=self.env,
+    def invoke(self, *args, event=None, cwd=None):
+        return subprocess.run(["python3", str(TOOL), *args], cwd=cwd or self.repo, env=self.env,
                               input=json.dumps(event) if event else None, text=True,
                               capture_output=True)
 
@@ -46,6 +46,60 @@ class AgentTest(unittest.TestCase):
     def run_tests(self, code="assert True"):
         self.hook("agent-test run -- python3 -c test")
         return self.invoke("run", "--", "python3", "-c", code)
+
+    def test_verify_matches_exact_invocation_without_running_or_writing(self):
+        sub = self.repo / "sub dir"
+        sub.mkdir()
+        log = self.root / "runs"
+        args = ("--", "python3", "-c", "import sys; open(sys.argv[1], 'a').write('x')",
+                str(log), "--", "private argument", "")
+        state = self.root / "state" / "agent-test"
+        self.assertNotEqual(self.invoke("verify", *args, cwd=sub).returncode, 0)
+        self.assertFalse(state.exists())
+        for _ in range(2):
+            self.assertEqual(self.invoke("run", *args, cwd=sub).returncode, 0)
+        receipt, = state.glob("*.json")
+        original = receipt.read_bytes()
+        self.assertNotIn(b"private argument", original)
+        stat = receipt.stat()
+        self.assertEqual(self.invoke("verify", *args, cwd=sub).returncode, 0)
+        self.assertNotEqual(self.invoke("verify", *args).returncode, 0)
+        for other in (args[:-1], (*args[:-2], "private", "argument", ""), ("--",), args[1:]):
+            self.assertNotEqual(self.invoke("verify", *other, cwd=sub).returncode, 0)
+        self.assertEqual(log.read_text(), "xx")
+        self.assertEqual(receipt.read_bytes(), original)
+        self.assertEqual(receipt.stat().st_ino, stat.st_ino)
+        self.assertEqual(receipt.stat().st_mtime_ns, stat.st_mtime_ns)
+
+    def test_verify_requires_latest_complete_success(self):
+        full = ("--", "python3", "-c", "assert True")
+        self.assertEqual(self.run_tests().returncode, 0)
+        self.assertEqual(self.invoke("verify", *full).returncode, 0)
+        self.assertNotEqual(self.invoke("run", "--", "false").returncode, 0)
+        self.assertNotEqual(self.invoke("verify", *full).returncode, 0)
+        self.assertEqual(self.invoke("run", "--", "true").returncode, 0)
+        self.assertNotEqual(self.invoke("verify", *full).returncode, 0)
+        self.assertEqual(self.invoke("pause").returncode, 0)
+        self.assertNotEqual(self.invoke("verify", "--", "true").returncode, 0)
+        self.hook("agent-test run -- pending")
+        self.assertNotEqual(self.invoke("verify", *full).returncode, 0)
+        self.assertEqual(self.hook(stop=True)["decision"], "block")
+
+    def test_verify_rejects_other_worktree_changed_files_and_legacy_receipts(self):
+        args = ("--", "true")
+        self.assertEqual(self.invoke("run", *args).returncode, 0)
+        self.assertEqual(self.invoke("verify", *args).returncode, 0)
+        other = self.root / "other"
+        self.git("worktree", "add", "--detach", str(other))
+        self.assertNotEqual(self.invoke("verify", *args, cwd=other).returncode, 0)
+        (self.repo / "value").write_text("changed")
+        self.assertNotEqual(self.invoke("verify", *args).returncode, 0)
+        (self.repo / "value").write_text("good")
+        receipt, = (self.root / "state" / "agent-test").glob("*.json")
+        saved = json.loads(receipt.read_text())
+        receipt.write_text(json.dumps({k: saved[k] for k in ("root", "status", "digest")}))
+        self.assertNotEqual(self.invoke("verify", *args).returncode, 0)
+        self.assertEqual(self.hook(), {})
 
     def test_failed_tests_block_commit_and_completion(self):
         self.assertNotEqual(self.run_tests("assert False").returncode, 0)

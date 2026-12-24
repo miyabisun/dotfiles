@@ -8,7 +8,7 @@ description: >-
 # herdr-worker
 
 依頼元はworkerを起動し、作業を渡し、成果を確かめて片付けるまでを持つ。
-workerの質問・入力待ち・承認ダイアログには依頼元が答え、userに承認待ちを回さない。
+依頼元は授権された範囲で worker の質問と承認要求に答える。範囲外の判断は理由を確認し、本人の判断が必要な点だけを尋ねる。
 herdr CLIの細部は `herdr --skill` に従う。
 
 | 実行先 | herdr | worker の cwd |
@@ -28,12 +28,13 @@ homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡�
    名前は依頼が分かる短いもの。同名のworkspaceが残っていれば作り直さず、そのworkerを待つ。
 2. `herdr agent start <名前> --kind <runtime> --pane <pane_id>`。開発・実装 worker は既定で `--kind codex`（Astra `medium`: `-- -m gpt-6.3-astra -c 'model_reasoning_effort="medium"'`）を使い、依頼元と同じ runtime（`agy` 等）にするのは明示指定があるときのみにする。
 3. `herdr agent prompt <名前> "<依頼>" --wait` を、実行ツールの非同期/バックグラウンド実行（シェルの `&` 放置ではない）で待つ。
-   依頼には目的・対象（repo・タスクID）・完了条件・報告先を書く。依頼元の会話を前提にしない。
+   依頼には元の要求・対象（repo・タスクID）・担当案・完了条件・検証の分担・報告先を分けて書く。依頼元の会話を前提にしない。
    「userには質問せず、判断できない点は理由を書いて止まる」を添える。
    完了条件まで自律継続させたいときは依頼の先頭に `/goal` を付ける（受け付けないruntimeでは付けずに送る）。
 
 ## 見届ける
 
+- 完了通知または長めの待機を使う。進捗に変化がなければ同じ画面やログを短い間隔で読み直さない。
 - 待機が戻ったら、成果を一次情報（task-server・Git・CI・実機）で確かめる。workerの自己申告だけで完了にしない。
 - 止まっていたら `herdr agent read <名前> --source recent-unwrapped --lines 120` で画面を読む。
   質問には答え、続ければ済むなら続行を促して再び待つ。不足は同じworkerへ追加で依頼する。
