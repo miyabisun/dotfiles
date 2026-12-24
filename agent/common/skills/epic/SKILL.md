@@ -19,6 +19,8 @@ description: >-
 
 一覧は `epic_list`、個別の進捗は `epic_get(id)` で確認する。目標と本文を子タスク一覧（`tasks`）に照らし、未完了の子タスクと未切り出しの範囲を分けて伝える。進捗確認だけなら状態を変えない。
 
+knowledge への陳情は [knowledge-deposit](../knowledge-deposit/SKILL.md) で独立して扱う。子タスク化・自動昇格・実行の対象に含めない。
+
 切り出す前に対象プロジェクトを整理し、不足があれば既存分を含めて `epic_update(id, projects=...)` で補う。検収中に作業を追加するときは先に `open` へ戻す。
 
 既存の子タスクが扱っていない範囲を、1 タスクにつき 1 プロジェクト、1 つの完了条件に分ける。[task-creator](../task-creator/SKILL.md) に従って `task_create(epic=<epic-id>, project=..., ...)` で登録する。同じターンで `epic_update(id, body=...)` を使い、切り出した範囲を未切り出しの欄から除く。残りがなければ「なし」と書く。実行依頼は [task-work](../task-work/SKILL.md) で既存の下書きから進める。

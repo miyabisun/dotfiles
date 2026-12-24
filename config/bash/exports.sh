@@ -49,6 +49,16 @@ export BUN_INSTALL="$HOME/.bun"
 alias la='ls -lAh'
 alias ll='ls -lh'
 
+# Protect the local checkout when launching an agent from an interactive Linux shell.
+case "$-:${OSTYPE-}" in
+  *i*:linux*)
+    if [ -n "${KNOWLEDGE_REPO:-}" ] || [ -d "$HOME/projects/household/knowledge" ]; then
+      alias agy='"$HOME/.local/bin/knowledge-guard" --interactive -- agy'
+      alias codex='"$HOME/.local/bin/knowledge-guard" --interactive -- codex'
+    fi
+    ;;
+esac
+
 # fnm (Fast Node Manager)
 if command -v fnm > /dev/null 2>&1; then
   eval "$(fnm env --use-on-cd)"

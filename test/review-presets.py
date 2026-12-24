@@ -242,18 +242,17 @@ sys.exit(int(os.environ.get('STATUS', '0')))
                              capture_output=True, env=self.env)
         self.assertEqual(run.returncode, 0, run.stderr)
 
-    def test_codex_backend_runs_under_knowledge_guard_readonly(self):
-        if self.backend != "codex":
-            return
+    def test_backend_runs_under_knowledge_guard_readonly(self):
         knowledge = self.root / "knowledge"
         knowledge.mkdir()
         (knowledge / "MEMORY.md").write_text("# mem\n")
-        probe_stub = self.root / "probe-codex"
+        probe_stub = self.root / "probe-backend"
         probe_stub.write_text(f"""#!/usr/bin/env python3
 import errno, json, os, pathlib, sys
 a = sys.argv
 k = pathlib.Path({str(knowledge)!r})
 assert os.environ.get("KNOWLEDGE_GUARD_MODE") == "readonly"
+assert pathlib.Path(os.environ["KNOWLEDGE_REPO"]) == k
 assert (k / "MEMORY.md").read_text() == "# mem\\n"
 try:
     (k / "bad.md").write_text("x")
@@ -261,15 +260,25 @@ except OSError as exc:
     assert exc.errno == errno.EROFS
 else:
     raise AssertionError("write to KNOWLEDGE_REPO unexpectedly succeeded")
-pathlib.Path(a[a.index("-o") + 1]).write_text(json.dumps({json.dumps(PASS)}))
+if "--json-schema" in a:
+    print(json.dumps(dict(status="SUCCESS", structured_output={json.dumps(PASS)})))
+else:
+    pathlib.Path(a[a.index("-o") + 1]).write_text(json.dumps({json.dumps(PASS)}))
 """)
         probe_stub.chmod(0o755)
-        env = dict(self.env, REVIEW_CODEX=str(probe_stub), KNOWLEDGE_REPO=str(knowledge))
-        run = subprocess.run([str(REVIEW), str(self.root), "--from", self.caller,
-                              "--kind", "implementation", "--sandbox", "workspace-write",
-                              "--result", str(self.result), "--timeout", "5"],
-                             input="task", text=True, capture_output=True, env=env)
-        self.assertEqual(run.returncode, 0, run.stderr)
+        target = self.root / "target"
+        (target / "knowledge").mkdir(parents=True)
+        env = dict(self.env)
+        env["REVIEW_" + self.backend.upper()] = str(probe_stub)
+        sandbox = "workspace-write" if self.backend == "codex" else "read-only"
+        for repo in (str(knowledge), "knowledge"):
+            with self.subTest(repo=repo):
+                run = subprocess.run([str(REVIEW), str(target), "--from", self.caller,
+                                      "--kind", "implementation", "--sandbox", sandbox,
+                                      "--result", str(self.result), "--timeout", "5"],
+                                     input="task", text=True, capture_output=True, cwd=self.root,
+                                     env=dict(env, KNOWLEDGE_REPO=repo))
+                self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_rejects_result_and_log_inside_knowledge_without_modifying_files(self):
         fake_home = self.root / "fake-home"

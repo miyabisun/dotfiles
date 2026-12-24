@@ -8,12 +8,14 @@ description: >-
 
 commit メッセージ、同期、作業ブランチの rebase・統合（merge）に関する共通ルール。
 
+knowledge には以下の同期・配達手順を適用しない。AI は照会のみ行い、変更案は [knowledge-deposit](../knowledge-deposit/SKILL.md) で陳情する。
+
 ## 基本とコミット規約
 
 - **既定ブランチの解決**: `main` や `master` と決め打ちせず、`git symbolic-ref refs/remotes/origin/HEAD` など remote が申告する値から解決する。解決できなければ推測せず報告して止まる。
 - **作業前の同期と保護**: 変更前に作業ツリー・現在ブランチ・upstream を確認し、`git fetch origin` で最新化する。他者の未コミット変更を巻き込まず、未送信の commit を捨てない。
 - **コミット前の検査**: 対象 repo の formatter・linter・テスト・build（[deliver](../deliver/SKILL.md) の検証ゲート）を通していない差分、検証後に編集した差分は commit しない。
-- **コミットメッセージ**: 常に**英語 1 行のみ**（Conventional Commits 形式、例: `feat: ...`, `fix: ...`, `refactor: ...`、目安 50 字・最大 72 字、本文なし）。1 行に収まらない背景や教訓は commit 本文ではなく `knowledge-deposit` の領分とする。
+- **コミットメッセージ**: 常に**英語 1 行のみ**（Conventional Commits 形式、例: `feat: ...`, `fix: ...`, `refactor: ...`、目安 50 字・最大 72 字、本文なし）。変更固有の背景は必要に応じて元タスクに残す。
 - **push まで完走**: 通常の完了は commit を remote へ push するまで（ローカル限定・push 保留が明示された場合を除く）。push の追加許可は待たない。既定は今いるブランチへ積み、既定ブランチへ直接 commit してよい。新規ブランチや worktree を切った側が統合と削除まで責任を持つ。
 
 ## feature branch の rebase（遅れ解消）

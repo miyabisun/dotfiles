@@ -37,9 +37,13 @@ agent/
 
 ## 共有規約・記憶・MCP・レビュー
 
-共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約し、`GLOBAL.md` と [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) で維持する。`$KNOWLEDGE_REPO` は `~/.local/bin/knowledge-guard` により `readonly`（既定・`bwrap` の `EROFS` と SSH/age/`secrets`/トークン等の資格情報隔離）と `--mode write`（親の更新・lint・push 用）の 2 権限で保護する。
+共有規約と共通スキルは `~/.gemini/AGENTS.md` 等が `GLOBAL.md` を、`~/.agents/skills` が共通スキル群を供給する（[customization discovery](https://antigravity.google/docs/customization-discovery)）。全エージェント共通の規範・地雷メモリは `$KNOWLEDGE_REPO/MEMORY.md` に集約する。親を含むすべての AI は読み取り専用。仕事を終えた主担当は共有する価値がある知見だけを [knowledge-deposit](common/skills/knowledge-deposit/SKILL.md) に従って陳情する。人間が Neon や Astra と検討し、採否を判断して自分で反映する。
 
-別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)（既定 `codex` / Astra `medium`）、worktree 限定の実装・調査委譲は `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra` `medium`・`knowledge-guard` 配下・`workspace-write` または `--read-only`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は `knowledge-guard` 配下の Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
+検討待ちの陳情は `task_list(project="miyabisun/knowledge", status="draft", tag="knowledge-proposal")` で確認できる。Epic や自動実行からは除外する。
+
+Linux では `knowledge-guard` が `bwrap` でローカルの knowledge を読み取り専用にする。対話用 Bash / Zsh の `agy` と `codex` は共有のシェル設定を読み込み、knowledge の環境変数または既定ディレクトリがある場合に `--interactive` で起動する。他のリポジトリの操作に使う資格情報は維持する。`codex-worker` と `review` は通常の保護で SSH・age・secrets・トークン等も隔離する。起動済みのプロセス、バイナリの直接起動、別ホストやリモートへの書き込みにはこのマウントは及ばない。
+
+別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)（既定 `codex` / Astra `medium`）、worktree 限定の実装・調査委譲は `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra` `medium`・`knowledge-guard` 配下・`workspace-write` または `--read-only`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
 
 ### MCP サーバーの管理
 
@@ -47,7 +51,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 
 ## 開発スキル構成と品質フロー
 
-開発の入口は [deliver](common/skills/deliver/SKILL.md) に一本化し、余分な中継スキルを挟まず「既存コード調査 → 構造設計 → TDD → 決定論的な検証と実物確認 → 反証検品と配達」の 5 段階で完走する。
+開発依頼は [task-work](common/skills/task-work/SKILL.md) で扱う。実装・検証は単発修正を含めて [deliver](common/skills/deliver/SKILL.md) に従い、「既存コード調査 → 構造設計 → TDD → 決定論的な検証と実物確認 → 反証検品と配達」の 5 段階で完走する。
 
 | 分類 | スキル | 役割 |
 |---|---|---|

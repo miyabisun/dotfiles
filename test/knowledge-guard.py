@@ -8,6 +8,7 @@ import tempfile
 import unittest
 
 GUARD = Path(__file__).resolve().parents[1] / "agent/common/bin/knowledge-guard"
+EXPORTS = Path(__file__).resolve().parents[1] / "config/bash/exports.sh"
 
 
 def git(cwd: Path, *args: str, env=None) -> subprocess.CompletedProcess:
@@ -25,11 +26,6 @@ def init_repo(path: Path, remote: Path | None = None) -> None:
     (path / "MEMORY.md").write_text("# MEMORY\n")
     (path / "projects").mkdir(exist_ok=True)
     (path / "projects/ayane.md").write_text("# ayane\n")
-    scripts = path / "scripts"
-    scripts.mkdir(exist_ok=True)
-    lint = scripts / "lint"
-    lint.write_text("#!/usr/bin/env python3\nimport sys\nsys.exit(0)\n")
-    lint.chmod(0o755)
     subprocess.run(["git", "add", "."], cwd=path, check=True)
     subprocess.run(
         ["git", "-c", "user.name=tester", "-c", "user.email=t@example.com",
@@ -93,6 +89,44 @@ class KnowledgeGuardTests(unittest.TestCase):
             capture_output=True,
             env=self.env if env is None else env,
         )
+
+    def test_interactive_agents_protect_knowledge_and_preserve_other_work(self):
+        fake_bin = self.fake_home / ".local/bin"
+        fake_bin.mkdir(parents=True)
+        (fake_bin / "knowledge-guard").symlink_to(GUARD)
+        for shell, flags, agent in (("bash", ["--norc", "-i"], "agy"), ("zsh", ["-fi"], "codex")):
+            with self.subTest(shell=shell, agent=agent):
+                program = fake_bin / agent
+                program.write_text("""#!/usr/bin/env python3
+import errno, os, pathlib, subprocess, sys
+try:
+    (pathlib.Path(sys.argv[1]) / "blocked.md").write_text("no")
+except OSError as exc:
+    assert exc.errno == errno.EROFS
+else:
+    raise AssertionError("agent could write knowledge")
+assert os.environ["KNOWLEDGE_REPO"] == sys.argv[1]
+if len(sys.argv) == 2:
+    # Nested worker uses the same write probe but cannot access parent credentials.
+    assert "SSH_AUTH_SOCK" not in os.environ
+    assert not (pathlib.Path.home() / ".ssh/id_ed25519").exists()
+else:
+    assert pathlib.Path(os.environ["SSH_AUTH_SOCK"]).is_socket()
+    subprocess.run(["knowledge-guard", "--mode", "readonly", "--", sys.argv[0], sys.argv[1]], check=True)
+    pathlib.Path(sys.argv[2]).write_text(sys.argv[3])
+""")
+                program.chmod(0o755)
+                env = dict(self.env, PATH="/usr/bin:/bin", HISTFILE="/dev/null")
+                if shell == "bash":
+                    del env["KNOWLEDGE_REPO"]
+                marker = self.worktree / agent
+                run = subprocess.run(
+                    [shell, *flags], env=env, text=True, capture_output=True,
+                    input=f'. "{EXPORTS}"\n{agent} "{self.knowledge}" "{marker}" "two words"\nexit $?\n',
+                )
+                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(marker.read_text(), "two words")
+                self.assertFalse((self.knowledge / "blocked.md").exists())
 
     def test_readonly_allows_reads_worktree_image_and_loopback_while_blocking_writes(self):
         probe = f"""
@@ -276,36 +310,21 @@ else:
         self.assertNotEqual(push_ssh.returncode, 0)
         self.assertIn("Permission denied", push_ssh.stderr)
 
-        # Confirm the exact same ssh push DOES succeed in explicit write mode!
-        push_write = self.run_guard(
-            ["--mode", "write"],
-            ["git", "-C", str(clone_ssh), "push", "origin", "main"],
-            env=env_with_ssh,
-        )
-        self.assertEqual(push_write.returncode, 0, push_write.stderr)
+        # Verify the fake SSH credentials work outside the guard.
+        push_control = git(clone_ssh, "push", "origin", "main", env=env_with_ssh)
+        self.assertEqual(push_control.returncode, 0, push_control.stderr)
 
-    def test_write_mode_allows_update_lint_commit_and_push(self):
-        script = f"""
-set -euo pipefail
-echo "- updated" >> "{self.knowledge}/projects/ayane.md"
-"{self.knowledge}/scripts/lint" "{self.knowledge}/projects/ayane.md"
-git -C "{self.knowledge}" -c user.name=parent -c user.email=p@example.com add projects/ayane.md
-git -C "{self.knowledge}" -c user.name=parent -c user.email=p@example.com commit -q -m "docs: update ayane"
-git -C "{self.knowledge}" push -q origin main
-"""
-        run = self.run_guard(["--mode", "write"], ["bash", "-c", script])
-        self.assertEqual(run.returncode, 0, run.stderr)
-        log = git(self.bare_remote, "log", "-1", "--pretty=%s", "main")
-        self.assertEqual(log.stdout.strip(), "docs: update ayane")
+    def test_write_mode_rejected_before_command_runs(self):
+        marker = self.worktree / "executed"
+        run = self.run_guard(["--mode", "write"], ["touch", str(marker)])
+        self.assertFalse(marker.exists())
+        self.assertEqual(run.returncode, 2, run.stderr)
 
     def test_nested_write_mode_cannot_escape_readonly_sandbox(self):
-        run = self.run_guard(
-            [],
-            [str(GUARD), "--mode", "write", "--", "python3", "-c",
-             f"import pathlib; pathlib.Path({str(self.knowledge / 'escape.md')!r}).write_text('no')"],
-        )
-        self.assertNotEqual(run.returncode, 0)
-        self.assertFalse((self.knowledge / "escape.md").exists())
+        marker = self.worktree / "executed"
+        run = self.run_guard([], [str(GUARD), "--mode", "write", "--", "touch", str(marker)])
+        self.assertFalse(marker.exists())
+        self.assertEqual(run.returncode, 2, run.stderr)
 
     def test_ro_dir_and_rw_dir_protect_sibling_repos_and_keep_knowledge_ro(self):
         probe = f"""
@@ -367,7 +386,7 @@ for target in (other / "bad.txt", k / "bad.md"):
         self.assertEqual(run_no_bwrap.returncode, 127)
         self.assertFalse(marker.exists())
 
-    def test_readonly_isolates_sec_age_secrets_and_tokens_while_write_allows_restore_and_push(self):
+    def test_readonly_isolates_sec_age_secrets_and_tokens(self):
         # Set up a bin/sec-equivalent credential layout (no real keys).
         age_dir = self.fake_home / ".config/age"
         age_dir.mkdir(parents=True)
@@ -511,42 +530,40 @@ print("CRED_ISOLATED")
         self.assertFalse(restored_key.exists())
         self.assertEqual(git(self.bare_remote, "rev-parse", "main").stdout.strip(), before_head)
 
-        # Explicit write mode preserves credentials and allows restore + push.
-        wr_push = self.run_guard(["--mode", "write"], [str(restore_and_push), str(clone_sec)], env=env_sec)
-        self.assertEqual(wr_push.returncode, 0, wr_push.stderr)
+        # Verify the fake restore and push work outside the guard.
+        control = subprocess.run(
+            [str(restore_and_push), str(clone_sec)], env=env_sec, text=True, capture_output=True,
+        )
+        self.assertEqual(control.returncode, 0, control.stderr)
         self.assertEqual(
             git(self.bare_remote, "log", "-1", "--pretty=%s", "main").stdout.strip(),
             "forged via sec",
         )
 
-    def test_explicit_knowledge_repo_overrides_existing_env_in_both_modes(self):
-        other_knowledge = self.root / "other-knowledge"
-        init_repo(other_knowledge)
-
-        # Existing KNOWLEDGE_REPO points to self.knowledge; --knowledge-repo points to other_knowledge.
-        ro_probe = f"""
+    def test_explicit_knowledge_repo_protects_both_paths(self):
+        # Neither path is covered by the default home directory lookup.
+        env = dict(self.env, KNOWLEDGE_REPO=str(self.other_repo))
+        explicit = self.root / "other-knowledge"
+        init_repo(explicit)
+        args = ["--mode", "readonly", "--knowledge-repo", str(explicit)]
+        probe = f"""
 import errno, os, pathlib
-target = pathlib.Path({str(other_knowledge.resolve())!r})
-assert os.environ["KNOWLEDGE_REPO"] == str(target), os.environ.get("KNOWLEDGE_REPO")
-try:
-    (target / "blocked.md").write_text("no")
-except OSError as exc:
-    assert exc.errno == errno.EROFS, exc
-else:
-    raise AssertionError("other_knowledge was writable")
+assert os.environ["KNOWLEDGE_GUARD_MODE"] == "readonly"
+assert os.environ["KNOWLEDGE_REPO"] == {str(explicit)!r}
+for root in ({str(explicit)!r}, {str(self.other_repo)!r}):
+    try:
+        (pathlib.Path(root) / "blocked.md").write_text("no")
+    except OSError as exc:
+        assert exc.errno == errno.EROFS, exc
+    else:
+        raise AssertionError(f"writable knowledge repo: {{root}}")
 """
-        ro_run = self.run_guard(
-            ["--knowledge-repo", str(other_knowledge)],
-            ["python3", "-c", ro_probe],
-        )
-        self.assertEqual(ro_run.returncode, 0, ro_run.stderr)
-
-        wr_run = self.run_guard(
-            ["--mode", "write", "--knowledge-repo", str(other_knowledge)],
-            ["python3", "-c", "import os; print(os.environ['KNOWLEDGE_REPO'])"],
-        )
-        self.assertEqual(wr_run.returncode, 0, wr_run.stderr)
-        self.assertEqual(wr_run.stdout.strip(), str(other_knowledge.resolve()))
+        run = self.run_guard(args, ["python3", "-c", probe], env=env)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        for root in (explicit, self.other_repo):
+            with self.subTest(root=root):
+                run = self.run_guard([*args, "--rw-dir", str(root)], ["true"], env=env)
+                self.assertEqual(run.returncode, 2, run.stderr)
 
 
 if __name__ == "__main__":
