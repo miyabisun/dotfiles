@@ -53,7 +53,7 @@ seed_rc() {
 
 run_install() {
   local home="$1"
-  HOME="$home" PATH="$run_path" bash "$repo_copy/bin/install"
+  env -u XDG_CONFIG_HOME HOME="$home" PATH="$run_path" bash "$repo_copy/bin/install"
 }
 
 snapshot_home() {
@@ -105,6 +105,7 @@ managed_links="
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
 .local/bin/review agent/common/bin/review
 .local/bin/codex-worker agent/common/bin/codex-worker
+.local/bin/dev-worker agent/common/bin/dev-worker
 .local/bin/knowledge-guard agent/common/bin/knowledge-guard
 .local/bin/agent-test agent/common/bin/agent-test
 .local/bin/bump-tag agent/common/bin/bump-tag
@@ -162,11 +163,16 @@ done <<<"$local_copies"
 # live file への machine-local な書き込みは、install を再実行しても上書きされない。
 printf '%s\n' '# machine-local setting' >>"$home1/.codex/config.toml"
 local_codex_sha="$(sha256_file "$home1/.codex/config.toml")"
+# dev-worker defaults to neon, switches cleanly, and keeps its setting across reinstalls.
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = 'neon'
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" astra)" = 'astra'
 run_install "$home1" >"$test_root/run-localkeep.out"
 if [[ "$(sha256_file "$home1/.codex/config.toml")" != "$local_codex_sha" ]]; then
   echo 'install must not overwrite machine-local .codex/config.toml' >&2
   exit 1
 fi
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = 'astra'
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" neon)" = 'neon'
 
 # legacy の dotfiles symlink は内容を保ったまま独立した複製へ移行され、
 # 退役した ~/.claude 向け symlink はこの checkout を指すものだけ除去される。

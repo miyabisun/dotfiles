@@ -2,8 +2,8 @@
 name: task-work
 description: >-
   開発・不具合修正・リファクタリング・機能削減の依頼を既定で task-server へ自動起票して完走し、
-  「この Epic を進めて」などの実行依頼や既存の ready タスクの一括消化も担う。Gemini（Neon / Carbon）はオーケストレーション専任とし、
-  作業担当は既定で「拘束Astra（codex-worker・Astra medium）」、「Neon一括」は明示指定・利用不可時のみの例外ルートとする。
+  「この Epic を進めて」などの実行依頼や既存の ready タスクの一括消化も担う。
+  親はオーケストレーション専任とし、作業担当は明示指定・タグ・ローカル既定（~/.local/bin/dev-worker、未設定時 neon）で選ぶ。
   相談・調査のみや「タスクだけ作って」では着工せず、「タスク化せずそのまま直して」と明示された場合のみ deliver へ直行する。
 ---
 
@@ -40,21 +40,17 @@ description: >-
 2. 未切り出しの範囲は [epic](../epic/SKILL.md) に従って小さな子タスクに分け、`epic=<epic-id>` を付けて `ready` で登録する。アイデア由来なら `source_idea` も付け、同じターンで親と元の案の本文を更新する。
 3. `task_list(epic=<id>, ready_only=true)` で対象を絞り、以下の手順で 1 件ずつ進める。完了ごとに一覧を取り直す。実行可能なものがなければ統合済み分のリリース・実物確認を先に済ませ、依存解除後に一覧を更新する。なお未完了なら `epic_get` で残りと停止理由を確認する。
 
-## 実行ルートの選択（`拘束Astra` 既定 / `Neon一括` 例外）
+## 実行ルートの選択（`Neon一括` / `拘束Astra`）
 
-Antigravity（Gemini Neon / Carbon）の親はオーケストレーション専任（要件整理・起票・設計判断・作業指示・一次検品・`review --from agy`・commit / merge / push / `bump-tag`・`task-server` の更新・最小限の外部操作）とし、既定で Antigravity サブエージェント（`self` / `research`）を起さない。大規模な事前コード調査も `codex-worker --read-only`（Astra `medium`）へ委譲する。
+親はオーケストレーション専任（要件整理・起票・設計判断・作業指示・一次検品・`review --from agy` / `--from codex`・統合・push・`bump-tag`・`task-server` の完了更新・最小限の外部操作）とする。親自身のモデルと独立検品の仕組みは、作業担当の選択にかかわらず維持する。
 
-各タスクは `拘束Astra`（既定）と `Neon一括`（例外）からルートを選び、着手時に選んだルートを 1 行で明示する。
+各タスクは着手時に `Neon一括`（`neon`）と `拘束Astra`（`astra`）からルートを決め、選んだルートを 1 行で明示する。作業中のタスクは途中でルートを変えない。ルート選択の優先順は第一にユーザーの明示指定（「Neonで」「Neon一括で」／「Astraで」「拘束Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`、既定と同じ場合を含め担当を固定したいときに付ける）、第三にローカル既定の `~/.local/bin/dev-worker` の出力（`neon` または `astra`、未設定時は `neon`）とする。設定ファイルが壊れてエラーになった場合や選んだルートの実行手段が使えない場合は、黙って別モデルへ切り替えずエラーを報告して止まる。
 
-`拘束Astra` では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra`・`--effort medium`）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server` 更新は親が専有する。
+`Neon一括`（`neon`）では、専用 worktree の実装・検証・標準検証・`task/<id>` への commit を作業者が担い、親が検品・統合・push・リリース・完了更新を担う。親自身が Neon で `invoke_subagent` を使える場合のみ `invoke_subagent`（`TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`）を使い、親が Neon 以外のモデルまたは非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md) で Neon 作業者を起動する。大規模な事前コード調査も選んだ作業者側（親が Neon なら `research` サブエージェント、それ以外は [herdr-worker](../herdr-worker/SKILL.md) の Neon 作業者）へ委譲し、差し戻しや再試行も同じ Neon ルートのまま同じ worktree で修正する。
 
-`Neon一括` は例外ルートであり、親が新規のサブエージェント（`invoke_subagent` で `TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`。非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md)）へ専用 worktree の実装・検証・commit を任せる。
+`拘束Astra`（`astra`）では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra`・`--effort medium`）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server` 更新は親が専有する。大規模な事前コード調査も `codex-worker --read-only`（Astra `medium`）へ委譲する。外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）を含むタスクも丸ごと別ルートへ逃がさず、worktree 内は `拘束Astra`、worktree 外の最小操作だけ親が実行する。高難度タスク（タグ `effort:high` 等）や `medium` で同一欠陥を突破できない再試行では、別モデルへ戻さず `codex-worker --effort high` へ引き上げる。
 
-ルート選択の優先順は第一にユーザーの明示指定（「Neon一括で」「Neonで」／「拘束Astraで」「Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`）とする。どちらも指定がない場合、親が Antigravity かつ `~/.local/bin/codex-worker` が使える環境では **原則すべて `拘束Astra`（既定 `medium`）** を選ぶ。
-
-外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）を含むタスクも、丸ごと `Neon一括` へ逃がさない。worktree 内のコード実装・テスト・ローカル検証は `拘束Astra` が担当し、worktree 外の最小操作（SSH 配備・依存導入）だけ親が直接実行する。worktree にコード変更が無い純粋な運用作業だけは、新規サブエージェントを起さず親が直接処理する。`codex-worker` が使えない環境だけ `Neon一括` を使う。
-
-高難度タスク（タグ `effort:high` 等）や `medium` で同一欠陥を突破できない再試行では、Antigravity へ戻さず `codex-worker --effort high` へ引き上げる。
+worktree にコード変更が無い純粋な運用作業だけは新規 worker を起さず親が直接処理する。どちらのルートでも、委譲された実装担当は別 worker や `codex-worker` へ再委譲せず、自分で実装・検証まで完了する。
 
 ## 統括・検品モード（親エージェント）
 
@@ -66,7 +62,7 @@ Antigravity（Gemini Neon / Carbon）の親はオーケストレーション専�
 
 [deliver](../deliver/SKILL.md) §1 に沿って変更のリスクと合否基準を決める。標準検証を誰が実行するかも先に決める。`拘束Astra` で検証記録を共有できない場合や親がさらに編集する場合は、ワーカーが該当テストを行い、最後に親が標準検証を担当する。作業指示にはこの分担、対象、完了条件、参照資料、必要な証跡の出力先を含める。
 
-- `Neon一括` はワーカーが標準検証を担う。新規サブエージェントへ対象 ID と「1 件実装モードで実装・検証・commit。判断できない点は理由を添えて親へ返す」と伝える。
+- `Neon一括` はワーカーが標準検証を担う。上の起動手順で用意した Neon 作業者へ対象 ID と「1 件実装モードで実装・検証・commit（再委譲しない）。判断できない点は理由を添えて親へ返す」と伝える。
 - `拘束Astra` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、競合時は対象外として報告する。`git fetch origin` 後、最新の既定ブランチから `task/<id>` の専用 worktree と出力先を作る。指示を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。画像は `--image <FILE>`、必要な場合だけ `--effort high`・`--allow-mcp`・`--offline` を使う。
 
 待機中は完了通知か長めの待ち時間を使う。短い間隔の空振り確認・同じログの再取得を避け、異常時は新しい出力と停止理由を確認する。ワーカーの `blocked` が環境や権限の問題なら、親が既存の授権内で必要な準備だけ行い同じ worktree で再開する。未決の製品判断は理由を報告する。

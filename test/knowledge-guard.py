@@ -122,6 +122,7 @@ else:
                 marker = self.worktree / agent
                 run = subprocess.run(
                     [shell, *flags], env=env, text=True, capture_output=True,
+                    start_new_session=True,
                     input=f'. "{EXPORTS}"\n{agent} "{self.knowledge}" "{marker}" "two words"\nexit $?\n',
                 )
                 self.assertEqual(run.returncode, 0, run.stderr)
