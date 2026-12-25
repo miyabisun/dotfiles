@@ -3,7 +3,7 @@ name: task-work
 description: >-
   開発・不具合修正・リファクタリング・機能削減の依頼を既定で task-server へ自動起票して完走し、
   「この Epic を進めて」などの実行依頼や既存の ready タスクの一括消化も担う。
-  親はオーケストレーション専任とし、作業担当は明示指定・タグ・ローカル既定（~/.local/bin/dev-worker、未設定時 neon）で選ぶ。
+  親はオーケストレーション専任とし、作業担当と effort は明示指定・タグ・ローカル既定（~/.local/bin/dev-worker、未設定時 neon / medium）で選ぶ。
   相談・調査のみや「タスクだけ作って」では着工せず、「タスク化せずそのまま直して」と明示された場合のみ deliver へ直行する。
 ---
 
@@ -40,17 +40,19 @@ description: >-
 2. 未切り出しの範囲は [epic](../epic/SKILL.md) に従って小さな子タスクに分け、`epic=<epic-id>` を付けて `ready` で登録する。アイデア由来なら `source_idea` も付け、同じターンで親と元の案の本文を更新する。
 3. `task_list(epic=<id>, ready_only=true)` で対象を絞り、以下の手順で 1 件ずつ進める。完了ごとに一覧を取り直す。実行可能なものがなければ統合済み分のリリース・実物確認を先に済ませ、依存解除後に一覧を更新する。なお未完了なら `epic_get` で残りと停止理由を確認する。
 
-## 実行ルートの選択（`Neon一括` / `拘束Astra`）
+## 実行ルートの選択（`Neon一括` / `拘束Astra` / `OpenCode`）
 
 親はオーケストレーション専任（要件整理・起票・設計判断・作業指示・一次検品・`review --from agy` / `--from codex`・統合・push・`bump-tag`・`task-server` の完了更新・最小限の外部操作）とする。親自身のモデルと独立検品の仕組みは、作業担当の選択にかかわらず維持する。
 
-各タスクは着手時に `Neon一括`（`neon`）と `拘束Astra`（`astra`）からルートを決め、選んだルートを 1 行で明示する。作業中のタスクは途中でルートを変えない。ルート選択の優先順は第一にユーザーの明示指定（「Neonで」「Neon一括で」／「Astraで」「拘束Astraで」）、第二にタスクのタグ（`worker:neon` / `worker:astra`、既定と同じ場合を含め担当を固定したいときに付ける）、第三にローカル既定の `~/.local/bin/dev-worker` の出力（`neon` または `astra`、未設定時は `neon`）とする。設定ファイルが壊れてエラーになった場合や選んだルートの実行手段が使えない場合は、黙って別モデルへ切り替えずエラーを報告して止まる。
+各タスクは着手時に `Neon一括`（`neon`）・`拘束Astra`（`astra`）・`OpenCode`（`opencode2`）からルートと effort を決めて固定し、選んだルートと effort を 1 行で明示する。作業中のタスクは途中でルートや設定を変えない。モデルの優先順は「明示指定 > `worker:*` タグ（`worker:neon` / `worker:astra` / `worker:opencode2`） > ローカル既定（`~/.local/bin/dev-worker`、未設定時は `neon`）」、effort の優先順は「明示指定 > `effort:<level>` タグ > 選択モデルがローカル既定と同じ場合のみローカルの effort > それ以外は選択モデルの既定（`neon` / `astra` は `medium`、`opencode2` は `default`）」とする。設定ファイルが壊れてエラーになった場合や選んだルートの実行手段が使えない場合は、黙って別モデルへ切り替えずエラーを報告して止まる。
 
-`Neon一括`（`neon`）では、専用 worktree の実装・検証・標準検証・`task/<id>` への commit を作業者が担い、親が検品・統合・push・リリース・完了更新を担う。親自身が Neon で `invoke_subagent` を使える場合のみ `invoke_subagent`（`TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`）を使い、親が Neon 以外のモデルまたは非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md) で Neon 作業者を起動する。大規模な事前コード調査も選んだ作業者側（親が Neon なら `research` サブエージェント、それ以外は [herdr-worker](../herdr-worker/SKILL.md) の Neon 作業者）へ委譲し、差し戻しや再試行も同じ Neon ルートのまま同じ worktree で修正する。
+`Neon一括`（`neon`）では、専用 worktree の実装・検証・標準検証・`task/<id>` への commit を作業者が担い、親が検品・統合・push・リリース・完了更新を担う。親自身が Neon で effort も一致し `invoke_subagent` を使える場合のみ `invoke_subagent`（`TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`）を使い、親が Neon 以外・effort 不一致・非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md) で `-- --model gemini-4-neon-<effort>` を指定して Neon 作業者を起動する。大規模な事前コード調査も選んだ作業者側（親が Neon かつ effort 一致なら `research` サブエージェント、それ以外は [herdr-worker](../herdr-worker/SKILL.md) の Neon 作業者）へ委譲し、差し戻しや再試行も同じ Neon ルートのまま同じ worktree で修正する。
 
-`拘束Astra`（`astra`）では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra`・`--effort medium`）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server` 更新は親が専有する。大規模な事前コード調査も `codex-worker --read-only`（Astra `medium`）へ委譲する。外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）を含むタスクも丸ごと別ルートへ逃がさず、worktree 内は `拘束Astra`、worktree 外の最小操作だけ親が実行する。高難度タスク（タグ `effort:high` 等）や `medium` で同一欠陥を突破できない再試行では、別モデルへ戻さず `codex-worker --effort high` へ引き上げる。
+`拘束Astra`（`astra`）では、親が専用 worktree を用意し、`knowledge-guard`（`bwrap`）で `$KNOWLEDGE_REPO` を読み取り専用強制（`EROFS`）・SSH/age/`secrets`/トークン等の資格情報を隔離し、`workspace-write` で worktree と `--add-dir` のみに書き込みを限定した `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra`・`--effort <effort>`、既定 `medium`）に実装・検証・静的コード監査を任せる。既定で loopback bind（`127.0.0.1:0`・モック HTTP・`chrome-headless-shell` 実ブラウザ E2E）と LAN 参照、繰り返し指定の `--image <FILE>` による画像目視検品に対応し、必要時は `--allow-mcp` で読み取り専用ツール限定の MCP 参照（非許可サーバーは無効化）、`--offline` でオフライン固定も選べる。commit・merge・push・`bump-tag`・`task-server` 更新は親が専有する。大規模な事前コード調査も `codex-worker --read-only --effort <effort>` へ委譲する。外部パッケージ導入・他ホスト SSH（`homeserver` / `studio`）を含むタスクも丸ごと別ルートへ逃がさず、worktree 内は `拘束Astra`、worktree 外の最小操作だけ親が実行する。高難度タスク（タグ `effort:high` 等）や同一欠陥を突破できない再試行では、別モデルへ戻さず `--effort` を引き上げる。
 
-worktree にコード変更が無い純粋な運用作業だけは新規 worker を起さず親が直接処理する。どちらのルートでも、委譲された実装担当は別 worker や `codex-worker` へ再委譲せず、自分で実装・検証まで完了する。
+`OpenCode`（`opencode2`）では、親が `task-server` 操作・専用 worktree（`task/<id>`）の準備・標準検証の照合・commit・merge・push・完了更新を担う。worktree 内での実装・検証は既存 `knowledge-guard` 経由の `~/.local/bin/dev-worker run-opencode2 --effort <effort> -- <依頼>`（内部で `knowledge-guard -- opencode2 --standalone run [-m <resolved>] -- <依頼>` を安全に組み立てる）で直接起動する。`default` は端末設定に従い variant 指定を付けない。
+
+worktree にコード変更が無い純粋な運用作業だけは新規 worker を起さず親が直接処理する。いずれのルートでも、委譲された実装担当は別 worker や `codex-worker` / `opencode2` へ再委譲せず、自分で実装・検証まで完了する。
 
 ## 統括・検品モード（親エージェント）
 
@@ -63,13 +65,14 @@ worktree にコード変更が無い純粋な運用作業だけは新規 worker 
 [deliver](../deliver/SKILL.md) §1 に沿って変更のリスクと合否基準を決める。標準検証を誰が実行するかも先に決める。`拘束Astra` で検証記録を共有できない場合や親がさらに編集する場合は、ワーカーが該当テストを行い、最後に親が標準検証を担当する。作業指示にはこの分担、対象、完了条件、参照資料、必要な証跡の出力先を含める。
 
 - `Neon一括` はワーカーが標準検証を担う。上の起動手順で用意した Neon 作業者へ対象 ID と「1 件実装モードで実装・検証・commit（再委譲しない）。判断できない点は理由を添えて親へ返す」と伝える。
-- `拘束Astra` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、競合時は対象外として報告する。`git fetch origin` 後、最新の既定ブランチから `task/<id>` の専用 worktree と出力先を作る。指示を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id>` を実行する。画像は `--image <FILE>`、必要な場合だけ `--effort high`・`--allow-mcp`・`--offline` を使う。
+- `拘束Astra` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、競合時は対象外として報告する。`git fetch origin` 後、最新の既定ブランチから `task/<id>` の専用 worktree と出力先を作る。指示を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id> --effort <effort>` を実行する。画像は `--image <FILE>`、必要な場合だけ `--allow-mcp`・`--offline` を使う。
+- `OpenCode` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）を作る。worktree を作業ディレクトリにして `~/.local/bin/dev-worker run-opencode2 --effort <effort> -- "<依頼>"` を実行する。
 
 待機中は完了通知か長めの待ち時間を使う。短い間隔の空振り確認・同じログの再取得を避け、異常時は新しい出力と停止理由を確認する。ワーカーの `blocked` が環境や権限の問題なら、親が既存の授権内で必要な準備だけ行い同じ worktree で再開する。未決の製品判断は理由を報告する。
 
 ### 2. Merge 前の一次情報検品（Pre-Merge Gate）
 
-親は元の依頼・追加指示、タスク、実装、実測結果を照合する。`git status` と差分（`Neon一括` は `git diff <default>...<branch>` と未コミット変更、`拘束Astra` は `git diff HEAD` と未追跡ファイル）から [deliver](../deliver/SKILL.md) §1 の確認範囲をたどり、§5.1 の不備を調べる。ワーカーの要約だけで合格にしない。
+親は元の依頼・追加指示、タスク、実装、実測結果を照合する。`git status` と差分（`Neon一括` は `git diff <default>...<branch>` と未コミット変更、`拘束Astra` / `OpenCode` は `git diff HEAD` と未追跡ファイル）から [deliver](../deliver/SKILL.md) §1 の確認範囲をたどり、§5.1 の不備を調べる。ワーカーの要約だけで合格にしない。
 
 標準検証は [deliver](../deliver/SKILL.md) §4 に従って記録を照合し、未確認分を補う。UI・造形・生成物は親自身が実寸の画像、基準素材と同条件の部位比較、生メトリクスのうち合否に必要な資料を確認する。独立検品の要否と合否は同スキルの §1・§5.2 に従う。同じ判断のために複数の検品者を重ねない。
 
@@ -77,7 +80,7 @@ worktree にコード変更が無い純粋な運用作業だけは新規 worker 
 
 不合格なら統合せず、原因・根拠・修正条件を絞って同じ worktree で直す。同じ失敗を繰り返す前に原因を切り分ける。同一欠陥で 2 回連続不合格なら作業を保全し、`task_append(..., status="blocked", expected_status="wip")` に原因と再開条件を残す。
 
-合格なら `拘束Astra` は親が `task/<id>` へ commit する。どちらも [git](../git/SKILL.md) の手順で既定ブランチへ fast-forward 統合・push する。統合後に必要な証跡は worktree の外へ確保する。完了条件が残る間は `wip` を維持し、再開時は統合済み commit と未確認事項を確かめて続きから進める。
+合格なら `拘束Astra` と `OpenCode` は親が `task/<id>` へ commit する。いずれも [git](../git/SKILL.md) の手順で既定ブランチへ fast-forward 統合・push する。統合後に必要な証跡は worktree の外へ確保する。完了条件が残る間は `wip` を維持し、再開時は統合済み commit と未確認事項を確かめて続きから進める。
 
 ### 4. リリース・実物確認と完了記録
 

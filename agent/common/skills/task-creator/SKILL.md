@@ -43,6 +43,6 @@ Epic 配下では `epic_get` で子タスクを確認し、該当する下書き
 
 登録と更新には `task_create` / `task_update` / `task_append` / `task_move` を使う。登録のみの依頼なら `status: "draft"`、実行合意がある依頼や [task-work](../task-work/SKILL.md) の自動起票工程では `status: "ready"` で登録する。
 
-`project`（例: `miyabisun/moca-studio`）、前提タスク `depends_on`、実行先・リリース・実行ルート補足 `tags`（`homeserver`, `game`, `release:minor`, `effort:high`、およびあえて担当を固定する場合のみ `worker:neon` / `worker:astra` 等）を揃え、同じ pane の `task-work` で拾えるようにする。
+`project`（例: `miyabisun/moca-studio`）、前提タスク `depends_on`、実行先・リリース・実行ルート補足 `tags`（`homeserver`, `game`, `release:minor`, `effort:high`、およびあえて担当を固定する場合のみ `worker:neon` / `worker:astra` / `worker:opencode2` 等。優先順は [task-work](../task-work/SKILL.md)）を揃え、同じ pane の `task-work` で拾えるようにする。
 
 人が手を動かす作業はタスクにしない。後続に必須の人手作業や本人の明示依頼だけを [todo](../todo/SKILL.md) へ 1 行で登録する。登録のみの依頼では ID・タイトル・`status` だけを短く返して終え、実行依頼から起票した場合は今回起票した ID をそのまま [task-work](../task-work/SKILL.md) へ引き継ぐ。

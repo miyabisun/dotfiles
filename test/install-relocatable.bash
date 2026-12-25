@@ -163,16 +163,16 @@ done <<<"$local_copies"
 # live file への machine-local な書き込みは、install を再実行しても上書きされない。
 printf '%s\n' '# machine-local setting' >>"$home1/.codex/config.toml"
 local_codex_sha="$(sha256_file "$home1/.codex/config.toml")"
-# dev-worker defaults to neon, switches cleanly, and keeps its setting across reinstalls.
-test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = 'neon'
-test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" astra)" = 'astra'
+# dev-worker defaults to neon / medium, switches cleanly, and keeps its setting across reinstalls.
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = $'model: neon\neffort: medium'
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" astra)" = $'model: astra\neffort: medium'
 run_install "$home1" >"$test_root/run-localkeep.out"
 if [[ "$(sha256_file "$home1/.codex/config.toml")" != "$local_codex_sha" ]]; then
   echo 'install must not overwrite machine-local .codex/config.toml' >&2
   exit 1
 fi
-test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = 'astra'
-test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" neon)" = 'neon'
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker")" = $'model: astra\neffort: medium'
+test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin/dev-worker" neon)" = $'model: neon\neffort: medium'
 
 # legacy の dotfiles symlink は内容を保ったまま独立した複製へ移行され、
 # 退役した ~/.claude 向け symlink はこの checkout を指すものだけ除去される。

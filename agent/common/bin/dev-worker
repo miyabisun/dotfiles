@@ -1,13 +1,38 @@
 #!/usr/bin/env python3
-"""Read or switch the machine-local default development worker (neon or astra)."""
+"""Read, configure, and launch the machine-local default development worker."""
 import argparse
+from dataclasses import dataclass
+import json
 import os
 from pathlib import Path
+import re
+import shutil
+import subprocess
 import sys
 import tempfile
+import time
 
-VALID_WORKERS = ("neon", "astra")
-DEFAULT_WORKER = "neon"
+MODELS = ("neon", "astra", "opencode2")
+DEFAULT_MODEL = "neon"
+DEFAULT_EFFORT: dict[str, str] = {
+    "neon": "medium",
+    "astra": "medium",
+    "opencode2": "default",
+}
+STATIC_EFFORTS: dict[str, tuple[str, ...]] = {
+    "neon": ("low", "medium", "high", "xhigh"),
+    "astra": ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
+}
+VARIANT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+API_TIMEOUT_SECONDS = 5
+API_NULL_RETRY_DELAY = 0.2
+
+
+@dataclass(frozen=True)
+class OpenCodeDefault:
+    provider_id: str
+    model_id: str
+    variants: tuple[str, ...]
 
 
 def config_path() -> Path:
@@ -16,20 +41,126 @@ def config_path() -> Path:
     return base / "dev-worker"
 
 
-def read_worker(path: Path) -> str:
-    try:
-        raw = path.read_text(encoding="utf-8")
-    except FileNotFoundError:
-        return DEFAULT_WORKER
-    value = raw[:-1] if raw.endswith("\n") else raw
-    if value not in VALID_WORKERS:
-        raise ValueError(
-            f"invalid worker value {value!r} (expected one of: {', '.join(VALID_WORKERS)})"
-        )
+def format_config(model: str, effort: str) -> str:
+    return f"model: {model}\neffort: {effort}"
+
+
+def _valid_token(value: object, *, forbid_slash: bool = False) -> str | None:
+    if not isinstance(value, str) or not value:
+        return None
+    if any(ch.isspace() or ord(ch) < 32 for ch in value):
+        return None
+    if "#" in value or (forbid_slash and "/" in value):
+        return None
     return value
 
 
-def write_worker(path: Path, worker: str) -> None:
+def query_opencode2() -> OpenCodeDefault | None:
+    """Query opencode2 default model and variants without leaking stdout/stderr."""
+    binary = shutil.which("opencode2")
+    if not binary:
+        return None
+    for attempt in range(2):
+        try:
+            res = subprocess.run(
+                [binary, "api", "GET", "/api/model/default"],
+                stdin=subprocess.DEVNULL,
+                capture_output=True,
+                timeout=API_TIMEOUT_SECONDS,
+                check=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            return None
+        if res.returncode != 0:
+            return None
+        try:
+            payload = json.loads(res.stdout.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            return None
+        if not isinstance(payload, dict):
+            return None
+        data = payload.get("data")
+        if data is None and attempt == 0:
+            time.sleep(API_NULL_RETRY_DELAY)
+            continue
+        if not isinstance(data, dict):
+            return None
+        provider_id = _valid_token(data.get("providerID"), forbid_slash=True)
+        model_id = _valid_token(data.get("modelID"))
+        if not provider_id or not model_id:
+            return None
+
+        variants: list[str] = []
+        raw_variants = data.get("variants")
+        if isinstance(raw_variants, list):
+            for item in raw_variants:
+                if not isinstance(item, dict):
+                    continue
+                vid = item.get("id")
+                if (
+                    isinstance(vid, str)
+                    and vid != "default"
+                    and VARIANT_RE.fullmatch(vid)
+                    and vid not in variants
+                ):
+                    variants.append(vid)
+        return OpenCodeDefault(provider_id, model_id, tuple(variants))
+    return None
+
+
+def efforts_for_model(model: str, oc_default: OpenCodeDefault | None = None) -> tuple[str, ...]:
+    if model in STATIC_EFFORTS:
+        return STATIC_EFFORTS[model]
+    if model == "opencode2":
+        return ("default", *(oc_default.variants if oc_default else ()))
+    raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
+
+
+def read_config(path: Path) -> tuple[str, str]:
+    try:
+        raw = path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return DEFAULT_MODEL, DEFAULT_EFFORT[DEFAULT_MODEL]
+    content = raw[:-1] if raw.endswith("\n") else raw
+    if not content:
+        raise ValueError("empty config")
+
+    # Legacy 1-word format: neon | astra | opencode2
+    if "\n" not in content and "=" not in content:
+        if content not in MODELS:
+            raise ValueError(
+                f"invalid model {content!r} (expected one of: {', '.join(MODELS)})"
+            )
+        return content, DEFAULT_EFFORT[content]
+
+    lines = content.split("\n")
+    if len(lines) != 2:
+        raise ValueError("expected 'model=<model>' and 'effort=<effort>' lines")
+    parsed: dict[str, str] = {}
+    for line in lines:
+        if "=" not in line:
+            raise ValueError("malformed config line")
+        key, value = line.split("=", 1)
+        if key not in ("model", "effort") or key in parsed or not value:
+            raise ValueError("invalid config key or value")
+        parsed[key] = value
+    if set(parsed) != {"model", "effort"}:
+        raise ValueError("missing model or effort")
+    model, effort = parsed["model"], parsed["effort"]
+    if model not in MODELS:
+        raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
+    if model in STATIC_EFFORTS:
+        if effort not in STATIC_EFFORTS[model]:
+            raise ValueError(
+                f"invalid effort {effort!r} for {model} "
+                f"(expected one of: {', '.join(STATIC_EFFORTS[model])})"
+            )
+    elif effort != "default" and not VARIANT_RE.fullmatch(effort):
+        raise ValueError(f"invalid effort {effort!r} for opencode2")
+    return model, effort
+
+
+def write_config(path: Path, model: str, effort: str) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:
@@ -42,7 +173,7 @@ def write_worker(path: Path, worker: str) -> None:
             delete=False,
         ) as handle:
             tmp_path = Path(handle.name)
-            handle.write(f"{worker}\n")
+            handle.write(f"model={model}\neffort={effort}\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)
@@ -55,33 +186,218 @@ def write_worker(path: Path, worker: str) -> None:
                 pass
 
 
+def build_opencode2_command(effort: str, prompt_args: list[str]) -> list[str]:
+    """Assemble knowledge-guard + opencode2 --standalone run argv safely."""
+    if not prompt_args:
+        raise ValueError("prompt argument is required for run-opencode2")
+    opencode_bin = shutil.which("opencode2")
+    if not opencode_bin:
+        raise ValueError("opencode2 executable not found in PATH")
+
+    cmd = [opencode_bin, "--standalone", "run"]
+    if effort != "default":
+        oc_default = query_opencode2()
+        options = efforts_for_model("opencode2", oc_default)
+        if oc_default is None:
+            raise ValueError("opencode2 default model is unavailable; use effort 'default'")
+        if effort not in options:
+            raise ValueError(
+                f"invalid effort {effort!r} for opencode2 (expected one of: {', '.join(options)})"
+            )
+        cmd.extend(["-m", f"{oc_default.provider_id}/{oc_default.model_id}#{effort}"])
+
+    # Separate options from prompt arguments so prompt text cannot inject flags.
+    cmd.append("--")
+    cmd.extend(prompt_args)
+
+    # Always run under non-interactive knowledge-guard even if the parent set
+    # KNOWLEDGE_GUARD_MODE=readonly (e.g. via --interactive with host credentials).
+    guard = shutil.which("knowledge-guard")
+    if not guard:
+        sibling = Path(__file__).resolve().with_name("knowledge-guard")
+        if sibling.is_file() and os.access(sibling, os.X_OK):
+            guard = str(sibling)
+    if not guard:
+        raise ValueError("knowledge-guard executable not found")
+    return [guard, "--", *cmd]
+
+
+def prompt_choice(title: str, options: tuple[str, ...], current: str | None = None) -> str:
+    print(f"Select {title}:", file=sys.stderr)
+    for idx, opt in enumerate(options, start=1):
+        suffix = " (current)" if opt == current else ""
+        print(f"  {idx}) {opt}{suffix}", file=sys.stderr)
+    while True:
+        print(f"{title} [1-{len(options)} or name]: ", end="", flush=True, file=sys.stderr)
+        line = sys.stdin.readline()
+        if line == "":
+            raise EOFError("end of input")
+        choice = line.strip()
+        if choice.isdigit():
+            num = int(choice)
+            if 1 <= num <= len(options):
+                return options[num - 1]
+        if choice in options:
+            return choice
+        print(f"dev-worker: invalid choice {choice!r}", file=sys.stderr)
+
+
+def apply_selection(
+    path: Path,
+    model: str | None,
+    effort: str | None,
+    *,
+    cur_model: str | None,
+    cur_effort: str | None,
+) -> int:
+    if model is not None and model not in MODELS:
+        raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
+    if model is None:
+        model = prompt_choice("model", MODELS, current=cur_model)
+
+    oc_default = query_opencode2() if model == "opencode2" and effort != "default" else None
+    options = efforts_for_model(model, oc_default)
+    if effort is None:
+        effort = prompt_choice(
+            f"effort ({model})",
+            options,
+            current=cur_effort if cur_model == model else DEFAULT_EFFORT[model],
+        )
+    if effort not in options:
+        if model == "opencode2" and oc_default is None:
+            raise ValueError(
+                "opencode2 default model is unavailable; only 'default' effort can be set"
+            )
+        raise ValueError(
+            f"invalid effort {effort!r} for {model} (expected one of: {', '.join(options)})"
+        )
+    write_config(path, model, effort)
+    print(format_config(model, effort))
+    return 0
+
+
+def cmd_models() -> int:
+    oc_default = query_opencode2()
+    for model in MODELS:
+        options = efforts_for_model(model, oc_default)
+        if model in STATIC_EFFORTS:
+            default = DEFAULT_EFFORT[model]
+            items = [f"{e} (default)" if e == default else e for e in options]
+            print(f"{model}: {', '.join(items)}")
+        elif oc_default is not None:
+            print(f"opencode2: {', '.join(options)}")
+        else:
+            print("opencode2: default (variants unavailable)")
+    return 0
+
+
+def cmd_set(
+    path: Path,
+    model_pos: str | None,
+    effort_pos: str | None,
+    model_opt: str | None,
+    effort_opt: str | None,
+) -> int:
+    if model_pos is not None and model_opt is not None:
+        raise ValueError("model specified both positionally and with --model")
+    if effort_pos is not None and effort_opt is not None:
+        raise ValueError("effort specified both positionally and with --effort")
+    try:
+        cur_model, cur_effort = read_config(path)
+    except (OSError, UnicodeDecodeError, ValueError):
+        cur_model, cur_effort = None, None
+    return apply_selection(
+        path,
+        model_opt if model_opt is not None else model_pos,
+        effort_opt if effort_opt is not None else effort_pos,
+        cur_model=cur_model,
+        cur_effort=cur_effort,
+    )
+
+
+def cmd_run_opencode2(path: Path, effort_opt: str | None, extra_args: list[str]) -> int:
+    if effort_opt is not None:
+        effort = effort_opt
+    else:
+        model, saved_effort = read_config(path)
+        if model != "opencode2":
+            raise ValueError(
+                f"current worker is {model!r}, not 'opencode2' (pass --effort to override)"
+            )
+        effort = saved_effort
+    prompt_args = extra_args[1:] if extra_args and extra_args[0] == "--" else extra_args
+    argv = build_opencode2_command(effort, prompt_args)
+    os.execv(argv[0], argv)
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dev-worker",
-        description="Read or update ${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker (default: neon).",
+        description=(
+            "Read or configure ${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker "
+            "(default: neon / medium). Shorthand: dev-worker neon|astra|opencode2."
+        ),
     )
-    parser.add_argument(
-        "worker",
-        nargs="?",
-        choices=VALID_WORKERS,
-        help="Set the default development worker.",
+    sub = parser.add_subparsers(dest="command", metavar="COMMAND")
+    sub.add_parser("models", help="List available models and efforts.")
+
+    p_effort = sub.add_parser("effort", help="Change effort while keeping the current model.")
+    p_effort.add_argument("effort", nargs="?", help="Target effort (prompted if omitted).")
+
+    p_set = sub.add_parser("set", help="Set model and effort (prompted for omitted fields).")
+    p_set.add_argument("model_pos", nargs="?", metavar="MODEL", help="Target model.")
+    p_set.add_argument("effort_pos", nargs="?", metavar="EFFORT", help="Target effort.")
+    p_set.add_argument("--model", dest="model_opt", help="Target model.")
+    p_set.add_argument("--effort", dest="effort_opt", help="Target effort.")
+
+    p_run = sub.add_parser(
+        "run-opencode2",
+        help="Launch opencode2 --standalone run via knowledge-guard with resolved effort.",
+    )
+    p_run.add_argument("--effort", dest="effort_opt", help="Override opencode2 effort.")
+    p_run.add_argument(
+        "prompt",
+        nargs=argparse.REMAINDER,
+        help="Prompt arguments passed after '--' to opencode2 run.",
     )
     return parser
 
 
 def main(argv: list[str]) -> int:
-    args = build_parser().parse_args(argv)
     path = config_path()
     try:
-        if args.worker is None:
-            worker = read_worker(path)
-        else:
-            write_worker(path, args.worker)
-            worker = args.worker
-    except (OSError, UnicodeDecodeError, ValueError) as exc:
-        print(f"dev-worker: {path}: {exc}", file=sys.stderr)
+        if not argv:
+            model, effort = read_config(path)
+            print(format_config(model, effort))
+            return 0
+        if len(argv) == 1 and argv[0] in MODELS:
+            model = argv[0]
+            effort = DEFAULT_EFFORT[model]
+            write_config(path, model, effort)
+            print(format_config(model, effort))
+            return 0
+
+        args = build_parser().parse_args(argv)
+        if args.command == "models":
+            return cmd_models()
+        if args.command == "effort":
+            cur_model, cur_effort = read_config(path)
+            return apply_selection(
+                path, cur_model, args.effort, cur_model=cur_model, cur_effort=cur_effort
+            )
+        if args.command == "set":
+            return cmd_set(path, args.model_pos, args.effort_pos, args.model_opt, args.effort_opt)
+        if args.command == "run-opencode2":
+            return cmd_run_opencode2(path, args.effort_opt, args.prompt)
+    except KeyboardInterrupt:
+        print("\ndev-worker: cancelled", file=sys.stderr)
+        return 130
+    except EOFError:
+        print("\ndev-worker: cancelled", file=sys.stderr)
         return 1
-    print(worker)
+    except (OSError, UnicodeDecodeError, ValueError) as exc:
+        print(f"dev-worker: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

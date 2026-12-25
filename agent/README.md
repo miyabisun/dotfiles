@@ -43,7 +43,16 @@ agent/
 
 Linux では `knowledge-guard` が `bwrap` でローカルの knowledge を読み取り専用にする。対話用 Bash / Zsh の `agy` と `codex` は共有のシェル設定を読み込み、knowledge の環境変数または既定ディレクトリがある場合に `--interactive` で起動する。他のリポジトリの操作に使う資格情報は維持する。`codex-worker` と `review` は通常の保護で SSH・age・secrets・トークン等も隔離する。起動済みのプロセス、バイナリの直接起動、別ホストやリモートへの書き込みにはこのマウントは及ばない。
 
-開発の既定作業担当は `~/.local/bin/dev-worker` で切り替える。引数なしで現在の既定（`neon` または `astra`、未設定時は `neon`）を表示し、`dev-worker neon` / `dev-worker astra` で `${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker` へ 1 語保存する（壊れた値はエラーで止まる）。
+開発の既定作業担当と effort は `~/.local/bin/dev-worker` で管理し、`${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker` へ保存する（未設定時は `neon` / `medium`、`opencode2` の既定 effort は端末設定に従う `default`、壊れた値はエラーで止まる）。
+
+| コマンド例 | 役割 |
+|---|---|
+| `dev-worker` / `dev-worker -h` | 現在の `model`・`effort` を表示 / サブコマンドと Usage を表示 |
+| `dev-worker models` | 利用できるモデル（`neon` / `astra` / `opencode2`）と effort 一覧を表示 |
+| `dev-worker effort [EFFORT]` | 現在のモデルを保ったまま effort を変更（省略時は対話選択） |
+| `dev-worker set [MODEL] [EFFORT]` | モデルと effort を設定（`dev-worker set --effort high` のように省略項目のみ対話） |
+| `dev-worker neon` / `astra` / `opencode2` | 1 語指定でモデルを既定 effort へ切替（互換短縮） |
+| `dev-worker run-opencode2 [--effort <effort>] -- "<依頼>"` | `knowledge-guard` 経由で `opencode2 --standalone run` を安全に起動 |
 
 別ワークスペースへの委譲は [herdr-worker](common/skills/herdr-worker/SKILL.md)（[task-work](common/skills/task-work/SKILL.md) のルート選択・`dev-worker` に従う）、worktree 限定の Astra 実装・調査委譲は `~/.local/bin/codex-worker`（既定 `gpt-6.3-astra` `medium`・`knowledge-guard` 配下・`workspace-write` または `--read-only`・JSON 出力強制・繰り返し指定の `--image <FILE>`・既定で loopback/LAN 許可・必要に応じて読み取り専用ツール限定の `--allow-mcp` や `--offline`）、別モデルによる反証レビューは `~/.local/bin/review`（`--from agy` は Codex、`--from codex` は agy。繰り返し指定できる `--image <FILE>` で UI・3D 造形・生成成果物の検品画像を渡し、基準素材や数値メトリクスと照合する）を使う。
 

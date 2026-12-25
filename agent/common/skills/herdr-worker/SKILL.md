@@ -23,10 +23,12 @@ homeserverのrootが要る操作は、目的ごとのコマンドをuserに渡�
 
 ## 起動して渡す
 
+`opencode2` は Herdr を使わず、workspace を作らずに [task-work](../task-work/SKILL.md) の `dev-worker run-opencode2` で直接起動する。
+
 1. `herdr workspace create --label <名前> --cwd <cwd> --no-focus` で作る。返る JSON から
    終了時に使う `workspace_id`（`.result.workspace.id` 等）と、起動時に使う `.result.root_pane.pane_id` を控える。
    名前は依頼が分かる短いもの。同名のworkspaceが残っていれば作り直さず、そのworkerを待つ。
-2. `herdr agent start <名前> --kind <runtime> --pane <pane_id>`。開発・実装 worker の選択は [task-work](../task-work/SKILL.md) の実行ルート選択に従い、`neon` は `--kind agy --pane <pane_id> -- --model gemini-4-neon-medium`、`astra` は `--kind codex --pane <pane_id> -- -m gpt-6.3-astra -c 'model_reasoning_effort="medium"'` で起動する。
+2. `herdr agent start <名前> --kind <runtime> --pane <pane_id>`。開発・実装 worker の選択は [task-work](../task-work/SKILL.md) の実行ルート選択に従い、`neon` は `--kind agy --pane <pane_id> -- --model gemini-4-neon-<effort>`、`astra` は `--kind codex --pane <pane_id> -- -m gpt-6.3-astra -c 'model_reasoning_effort="<effort>"'`（いずれも既定 `medium`）で起動する。
 3. `herdr agent prompt <名前> "<依頼>" --wait` を、実行ツールの非同期/バックグラウンド実行（シェルの `&` 放置ではない）で待つ。
    依頼には元の要求・対象（repo・タスクID）・担当案・完了条件・検証の分担・報告先を分けて書く。依頼元の会話を前提にしない。
    「userには質問せず、判断できない点は理由を書いて止まる」を添える。
