@@ -27,10 +27,13 @@ HELPER_BIN_LINKS = (
     ("agent-test", "agent/common/bin/agent-test"),
     ("bump-tag", "agent/common/bin/bump-tag"),
     ("cd4a", "agent/common/bin/cd4a"),
-    ("review", "agent/common/bin/review"),
     ("sec", "bin/sec"),
     ("with-timeout", "agent/common/bin/with-timeout"),
     ("yomiyasu-lint", "agent/common/bin/yomiyasu-lint"),
+)
+
+RETIRED_HELPER_BIN_LINKS = (
+    ("review", "agent/common/bin/review"),
 )
 
 CODEX_TOP_LEVEL_DEFAULTS = (
@@ -38,13 +41,15 @@ CODEX_TOP_LEVEL_DEFAULTS = (
     ("sandbox_mode", '"danger-full-access"'),
     ("personality", '"pragmatic"'),
     ("web_search", '"live"'),
+    ("model_reasoning_effort", '"medium"'),
+    ("service_tier", '"default"'),
 )
 PERMISSION_CHOICES = ("full-access", "auto", "ask")
 DEFAULT_PERMISSION = "full-access"
 
 CODEX_REQUIRED_FEATURES = (
     ("hooks", "true"),
-    ("multi_agent", "true"),
+    ("multi_agent", "false"),
 )
 
 TABLE_HEADER_RE = re.compile(r"^\s*(\[\[[^\]]+\]\]|\[[^\[\]]+\])\s*(?:#.*)?$")
@@ -163,7 +168,7 @@ def count_duplicate_hooks(data: dict) -> int:
 
 
 def update_codex_config_toml(existing_text: str) -> str:
-    """Ensure default top-level keys and [features] hooks=true while preserving all existing tables."""
+    """Ensure default top-level keys and required [features] flags while preserving all existing tables."""
     parsed = tomllib.loads(existing_text) if existing_text.strip() else {}
     lines = existing_text.splitlines()
 
@@ -186,7 +191,7 @@ def update_codex_config_toml(existing_text: str) -> str:
             new_lines.extend(suffix)
         lines = new_lines
 
-    # 2. Ensure [features] has hooks = true and multi_agent = true.
+    # 2. Ensure [features] has hooks = true and multi_agent = false.
     feat_start = None
     feat_end = len(lines)
     for idx, line in enumerate(lines):
@@ -217,8 +222,7 @@ def update_codex_config_toml(existing_text: str) -> str:
                 present[km.group(1)] = rel_idx
         for key, val in CODEX_REQUIRED_FEATURES:
             if key in present:
-                if key == "hooks":
-                    body[present[key]] = f"{key} = {val}"
+                body[present[key]] = f"{key} = {val}"
             else:
                 insert_at = len(body)
                 while insert_at > 0 and body[insert_at - 1].strip() == "":
@@ -309,6 +313,11 @@ def ensure_symlink(target: Path, link_path: Path) -> None:
     elif link_path.exists():
         raise RuntimeError(f"refusing to replace existing non-symlink: {link_path}")
     os.symlink(str(target), str(link_path))
+
+
+def unlink_if_target(link_path: Path, expected_target: Path) -> None:
+    if link_path.is_symlink() and os.readlink(link_path) == str(expected_target):
+        link_path.unlink()
 
 
 def ensure_regular_file_copy(path: Path, default_content: str) -> str:
@@ -419,6 +428,8 @@ def apply_setup(
     ensure_symlink(root / "agent/codex/hooks", orca_home / ".codex/hooks")
     for bin_name, rel_target in HELPER_BIN_LINKS:
         ensure_symlink(root / rel_target, orca_home / ".local/bin" / bin_name)
+    for bin_name, rel_target in RETIRED_HELPER_BIN_LINKS:
+        unlink_if_target(orca_home / ".local/bin" / bin_name, root / rel_target)
 
     block = render_shell_env_block()
     for rc_name in SHELL_RC_FILES:
@@ -614,6 +625,8 @@ def collect_status(
             "is_symlink": cfg_path.is_symlink(),
             "approval_policy": cfg_parsed.get("approval_policy"),
             "sandbox_mode": cfg_parsed.get("sandbox_mode"),
+            "model_reasoning_effort": cfg_parsed.get("model_reasoning_effort"),
+            "service_tier": cfg_parsed.get("service_tier"),
             "features_hooks": (cfg_parsed.get("features") or {}).get("hooks"),
             "features_multi_agent": (cfg_parsed.get("features") or {}).get("multi_agent"),
         },

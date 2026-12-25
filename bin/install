@@ -95,8 +95,8 @@ if [ -L "$HOME/.codex/agents" ] && [ "$(readlink "$HOME/.codex/agents")" = "$(pw
 fi
 agent/common/bin/install-agent-runtime || exit 1
 
-# Strip retired role tables from existing machine-local TOML configs
-# while keeping unrelated tables (including user-managed MCP servers) intact.
+# Strip retired agent tables from existing machine-local TOML configs
+# while keeping unrelated tables (including user-managed MCP servers and custom subtables) intact.
 remove_retired_tables() {
   local cfg="$1" cfg_tmp
   [ -f "$cfg" ] && [ ! -L "$cfg" ] || return 0
@@ -104,7 +104,7 @@ remove_retired_tables() {
   cp -p "$cfg" "$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
   awk '
     /^[[:space:]]*(\[\[[^]]+\]\]|\[[^][]+\])[[:space:]]*(#.*)?$/ {
-      skip = ($0 ~ /^[[:space:]]*\[agents\.['\''"]?(designer|ui_checker)['\''"]?(\.[^]]+)?\][[:space:]]*(#.*)?$/)
+      skip = ($0 ~ /^[[:space:]]*\[[[:space:]]*(['\''"]?agents['\''"]?|agents\.['\''"]?(designer|ui_checker)['\''"]?(\.[^]]+)?)[[:space:]]*\][[:space:]]*(#.*)?$/)
     }
     !skip { print }
   ' "$cfg" >"$cfg_tmp" || { rm -f "$cfg_tmp"; return 1; }
@@ -140,7 +140,6 @@ done
 
 link "bin/sec" "$HOME/.local/bin"
 link "agent/codex/hooks/notify-turn-end.sh" "$HOME/.local/bin"
-link "agent/common/bin/review" "$HOME/.local/bin"
 link "agent/common/bin/codex-worker" "$HOME/.local/bin"
 link "agent/common/bin/dev-worker" "$HOME/.local/bin"
 link "agent/common/bin/knowledge-guard" "$HOME/.local/bin"
@@ -154,6 +153,7 @@ for rel in \
   "meiseki:agent/common/bin/meiseki" \
   "meiseki-lint:agent/common/bin/meiseki-lint" \
   "meiseki-rewrite:agent/common/bin/meiseki-rewrite" \
+  "review:agent/common/bin/review" \
   "tmux-mux:config/tmux/bin/tmux-mux" \
   "tmux-session-picker:config/tmux/bin/tmux-session-picker"; do
   name="${rel%%:*}"

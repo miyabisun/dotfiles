@@ -45,7 +45,7 @@ Keep the checkout in place while using its linked settings.
 
 Codex's `config.toml` is a local copy seeded from `agent/codex/config.toml` only when absent.
 A legacy link to the template is converted to a copy with its contents preserved.
-Existing local settings (including MCP servers) are kept; retired role tables are removed.
+Existing local settings (including MCP servers) are kept; retired agent tables are removed.
 MCP server definitions are managed outside this public repository (in private `home-mcp`).
 Use the [config-merge skill](agent/common/skills/config-merge/SKILL.md) to sync later template changes.
 
@@ -82,7 +82,7 @@ If an update fails, keep existing data and inspect the reported conflict before 
 | Rust toolchain through rustup | [Rust toolchain](docs/utilities.md#rust-toolchain) |
 | SOPS + age secrets, SSH keys, and env files | [Secret management](docs/utilities.md#secret-management-sec) |
 
-Local helpers include `sec`, `review`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, and `herdr-swap`.
+Local helpers include `sec`, `agent-test`, `bump-tag`, `cd4a`, `yomiyasu-lint`, and `herdr-swap`.
 Some use separately installed applications; their source and setup are linked above.
 `bin/install-apps` installs optional CLIs.
 Review each script before running it.

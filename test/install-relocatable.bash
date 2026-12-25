@@ -79,6 +79,7 @@ seed_rc "$home1"
 mkdir -p "$home1/.local/bin"
 ln -s "$repo_copy/agent/common/bin/meiseki" "$home1/.local/bin/meiseki"
 ln -s "$repo_copy/agent/common/bin/meiseki-lint" "$home1/.local/bin/meiseki-lint"
+ln -s "$repo_copy/agent/common/bin/review" "$home1/.local/bin/review"
 ln -s "$repo_copy/config/tmux/bin/tmux-session-picker" "$home1/.local/bin/tmux-session-picker"
 ln -s "$repo_copy/config/tmux/bin/tmux-mux" "$home1/.local/bin/tmux-mux"
 ln -s /opt/elsewhere/meiseki-rewrite "$home1/.local/bin/meiseki-rewrite"
@@ -103,7 +104,6 @@ managed_links="
 .agents/skills agent/common/skills
 .local/bin/sec bin/sec
 .local/bin/notify-turn-end.sh agent/codex/hooks/notify-turn-end.sh
-.local/bin/review agent/common/bin/review
 .local/bin/codex-worker agent/common/bin/codex-worker
 .local/bin/dev-worker agent/common/bin/dev-worker
 .local/bin/knowledge-guard agent/common/bin/knowledge-guard
@@ -134,7 +134,7 @@ while read -r link_rel target_rel; do
   fi
 done <<<"$managed_links"
 
-for retired in meiseki meiseki-lint tmux-session-picker tmux-mux; do
+for retired in meiseki meiseki-lint review tmux-session-picker tmux-mux; do
   test ! -L "$home1/.local/bin/$retired"
   test ! -e "$home1/.local/bin/$retired"
 done
@@ -180,8 +180,9 @@ test "$(env -u XDG_CONFIG_HOME HOME="$home1" PATH="$run_path" "$home1/.local/bin
 # 退役した ~/.claude 向け symlink はこの checkout を指すものだけ除去される。
 home_legacy="$test_root/home-legacy"
 seed_rc "$home_legacy"
-mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules" "$home_legacy/.grok"
+mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules" "$home_legacy/.grok" "$home_legacy/.local/bin"
 ln -s "$repo_copy/agent/codex/config.toml" "$home_legacy/.codex/config.toml"
+ln -s /opt/elsewhere/review "$home_legacy/.local/bin/review"
 ln -s "$repo_copy/agent/common/skills" "$home_legacy/.claude/skills"
 ln -s "$repo_copy/agent/claude/hooks" "$home_legacy/.claude/hooks"
 ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.claude/rules/GLOBAL.md"
@@ -210,6 +211,7 @@ done
 test "$(cat "$home_legacy/.claude/settings.json")" = 'keep user claude config'
 test "$(cat "$home_legacy/.grok/config.toml")" = 'keep user grok config'
 test "$(readlink "$home_legacy/.claude/GLOBAL.md")" = "$test_root/external-claude-rule"
+test "$(readlink "$home_legacy/.local/bin/review")" = /opt/elsewhere/review
 
 home_grok_link="$test_root/home-grok-link"
 seed_rc "$home_grok_link"

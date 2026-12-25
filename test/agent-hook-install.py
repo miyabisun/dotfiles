@@ -45,16 +45,25 @@ with tempfile.TemporaryDirectory() as temp:
 
     install()
     launch_hooks()
+    fresh_config = tomllib.loads((home / '.codex/config.toml').read_text())
+    assert fresh_config['model_reasoning_effort'] == 'medium'
+    assert fresh_config['model'] == 'gpt-6.3-astra'
+    assert fresh_config['service_tier'] == 'default'
+    assert fresh_config['features']['hooks'] is True
+    assert fresh_config['features']['multi_agent'] is False
+    assert 'agents' not in fresh_config
 
-    # Existing local settings (including user-managed MCP servers) must be preserved
-    # while retired role tables are removed.
+    # Existing local settings (including user-managed MCP servers and custom agent tables)
+    # must be preserved while retired tables are removed.
     path = home / '.codex/config.toml'
     with path.open('a') as file:
         file.write("\n[[skills.config]]\npath = '/keep/skill'\nenabled = false\n")
         file.write('[mcp_servers.custom]\ncommand = "custom-mcp"\n')
         file.write('[machine_local]\nauth = "keep"\n')
+        file.write('[agents]\nmax_threads = 6\nmax_depth = 2\n')
         file.write('[agents.designer]\nconfig_file = "agents/designer.toml"\n')
         file.write('[agents.ui_checker]\nconfig_file = "agents/ui-checker.toml"\n')
+        file.write('[agents.other]\nconfig_file = "agents/other.toml"\n')
         for event in ('pre_tool_use', 'post_tool_use', 'session_start'):
             key = f'{home}/.codex/hooks.json:{event}:0:0'
             file.write(f'[hooks.state.{json.dumps(key)}]\ntrusted_hash = "{event}"\n')
@@ -66,8 +75,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert config['mcp_servers']['custom']['command'] == 'custom-mcp'
     assert config['skills']['config'] == [{'path': '/keep/skill', 'enabled': False}]
     assert path.stat().st_mode & 0o777 == 0o600
-    assert not {'designer', 'ui_checker'} & config.get('agents', {}).keys()
-    assert config['agents']['max_threads'] == 6
+    assert config['agents'] == {'other': {'config_file': 'agents/other.toml'}}
     state = config['hooks']['state']
     assert len(state) == 3
     for event in ('pre_tool_use', 'post_tool_use', 'session_start'):

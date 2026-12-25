@@ -1,21 +1,17 @@
 # Personal Codex defaults. Authentication, history, and runtime databases
 # intentionally stay outside this repository.
-model_reasoning_effort = "xhigh"
+model_reasoning_effort = "medium"
 personality = "pragmatic"
 approval_policy = "never"
 sandbox_mode = "danger-full-access"
 web_search = "live"
 notify = ["notify-turn-end.sh"]
 service_tier = "default"
-model = "gpt-6-astra"
+model = "gpt-6.3-astra"
 
 [features]
 hooks = true
-multi_agent = true
-
-[agents]
-max_threads = 6
-max_depth = 2
+multi_agent = false
 
 [tui]
 # Completion and approval notifications use emit-turn-end.sh so MOCA_URL

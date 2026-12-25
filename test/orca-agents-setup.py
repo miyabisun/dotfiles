@@ -70,17 +70,22 @@ def run_unit_tests(mod):
     parsed = tomllib.loads(updated1)
     assert parsed["approval_policy"] == "never"
     assert parsed["sandbox_mode"] == "danger-full-access"
+    assert parsed["model_reasoning_effort"] == "medium"
+    assert parsed["service_tier"] == "default"
     assert parsed["features"]["hooks"] is True
-    assert parsed["features"]["multi_agent"] is True
+    assert parsed["features"]["multi_agent"] is False
     assert parsed["hooks"]["state"]["/tmp/orca/.codex/hooks.json:session_start:0:0"]["trusted_hash"] == "sha256:abc123"
 
-    # Existing user choices in [features] or custom tables are preserved, while hooks = true is ensured.
+    # Existing user choices in top-level keys or custom tables are preserved,
+    # while hooks = true and multi_agent = false are enforced idempotently.
     custom_toml = (
         'approval_policy = "untrusted"\n'
         'sandbox_mode = "workspace-write"\n'
+        'model_reasoning_effort = "low"\n'
         '\n'
         '[features]\n'
         'hooks = false\n'
+        'multi_agent = true\n'
         'custom_flag = true\n'
         '\n'
         '[mcp_servers.custom]\n'
@@ -90,8 +95,10 @@ def run_unit_tests(mod):
     parsed_custom = tomllib.loads(updated_custom)
     assert parsed_custom["approval_policy"] == "untrusted"
     assert parsed_custom["sandbox_mode"] == "workspace-write"
+    assert parsed_custom["model_reasoning_effort"] == "low"
+    assert parsed_custom["service_tier"] == "default"
     assert parsed_custom["features"]["hooks"] is True
-    assert parsed_custom["features"]["multi_agent"] is True
+    assert parsed_custom["features"]["multi_agent"] is False
     assert parsed_custom["features"]["custom_flag"] is True
     assert parsed_custom["mcp_servers"]["custom"]["command"] == "keep-me"
     assert mod.update_codex_config_toml(updated_custom) == updated_custom
@@ -145,6 +152,8 @@ def run_integration_test():
         sentinel_target.write_text('{"hooks":{}}\n')
         (orca_home / ".codex/hooks.json").symlink_to(sentinel_target)
         (orca_home / ".gemini/config/hooks.json").write_text('{"orca-status":{"Stop":[]}}\n')
+        (orca_home / ".local/bin").mkdir(parents=True, exist_ok=True)
+        (orca_home / ".local/bin/review").symlink_to(REPO / "agent/common/bin/review")
 
         # Fake orca-ide CLI that installs Orca's codex hook idempotently on `agent hooks on`.
         orca_stub = fake_bin / "orca-ide"
@@ -320,12 +329,27 @@ def run_integration_test():
             for p, content in host_snapshots.items():
                 assert p.read_bytes() == content, f"host/repo file modified: {p}"
 
-            # Verify shared rules, skills, hooks dir, and helper bins are linked in orca_home.
+            # Verify shared rules, skills, hooks dir, and helper bins are linked in orca_home,
+            # while the checkout-targeted review symlink was removed.
             assert os.readlink(orca_home / ".agents/skills") == str(REPO / "agent/common/skills")
             assert os.readlink(orca_home / ".codex/AGENTS.md") == str(REPO / "agent/common/rules/GLOBAL.md")
             assert os.readlink(orca_home / ".gemini/AGENTS.md") == str(REPO / "agent/common/rules/GLOBAL.md")
             assert os.readlink(orca_home / ".codex/hooks") == str(REPO / "agent/codex/hooks")
             assert os.readlink(orca_home / ".local/bin/agent-test") == str(REPO / "agent/common/bin/agent-test")
+            assert not (orca_home / ".local/bin/review").exists()
+            assert not (orca_home / ".local/bin/review").is_symlink()
+
+            # A user-owned review symlink pointing elsewhere must stay untouched across apply.
+            (orca_home / ".local/bin/review").symlink_to("/opt/elsewhere/review")
+            res_ext = subprocess.run(
+                [str(SETUP_PATH), "apply", "--orca-bin", str(orca_stub), "--skip-runtime"],
+                env=env,
+                capture_output=True,
+                text=True,
+            )
+            assert res_ext.returncode == 0, res_ext.stderr
+            assert os.readlink(orca_home / ".local/bin/review") == "/opt/elsewhere/review"
+            (orca_home / ".local/bin/review").unlink()
 
             # Verify RPC applied full-access permission, Terminal default, status hooks, and headless agy env.
             assert rpc_state["agentPermissionDefault"] == "full-access"
@@ -372,6 +396,11 @@ def run_integration_test():
             )
             assert secret_token not in status_res.stdout + status_res.stderr
             status = json.loads(status_res.stdout)
+            assert ".local/bin/review" not in status["links"]
+            assert status["codex_config"]["model_reasoning_effort"] == "medium"
+            assert status["codex_config"]["service_tier"] == "default"
+            assert status["codex_config"]["features_hooks"] is True
+            assert status["codex_config"]["features_multi_agent"] is False
             assert status["codex_hooks"]["is_symlink"] is False
             assert status["codex_hooks"]["duplicates"] == 0
             assert status["orca_settings"]["agentPermissionDefault"] == "full-access"

@@ -425,6 +425,8 @@ def main():
             "-m", args.model,
             "-c", f'model_reasoning_effort="{args.effort}"',
             "-c", 'approval_policy="never"',
+            "-c", "features.multi_agent=false",
+            "-c", 'service_tier="default"',
         ])
         if not args.read_only:
             net_value = "false" if args.offline else "true"

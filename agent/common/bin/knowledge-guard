@@ -2,7 +2,7 @@
 """Run a command with knowledge repositories mounted read-only by bubblewrap.
 
 Protect the explicit and environment paths, including symlink targets and
-worktree gitdirs. Workers and reviewers also run without host credentials.
+worktree gitdirs. Non-interactive workers also run without host credentials.
 """
 import argparse
 import os
