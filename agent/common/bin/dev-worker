@@ -14,6 +14,7 @@ import time
 
 MODELS = ("neon", "astra", "opencode2")
 DEFAULT_MODEL = "neon"
+DEFAULT_SESSION = "task-worker"
 DEFAULT_EFFORT: dict[str, str] = {
     "neon": "medium",
     "astra": "medium",
@@ -24,8 +25,12 @@ STATIC_EFFORTS: dict[str, tuple[str, ...]] = {
     "astra": ("low", "medium", "high", "xhigh", "max", "ultra", "persistent"),
 }
 VARIANT_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+SESSION_NAME_RE = re.compile(r"^[A-Za-z0-9._-]{1,64}$", re.ASCII)
 API_TIMEOUT_SECONDS = 5
 API_NULL_RETRY_DELAY = 0.2
+HERDR_CMD_TIMEOUT = 15.0
+HERDR_SERVER_START_TIMEOUT = 10.0
+HERDR_SERVER_POLL_INTERVAL = 0.1
 
 
 @dataclass(frozen=True)
@@ -41,8 +46,17 @@ def config_path() -> Path:
     return base / "dev-worker"
 
 
-def format_config(model: str, effort: str) -> str:
-    return f"model: {model}\neffort: {effort}"
+def validate_session_name(name: str) -> str:
+    if not isinstance(name, str) or name in (".", "..") or not SESSION_NAME_RE.fullmatch(name):
+        raise ValueError(
+            f"invalid herdr session name {name!r} "
+            "(expected 1-64 ASCII [A-Za-z0-9._-], not '.' or '..')"
+        )
+    return name
+
+
+def format_config(model: str, effort: str, session: str = DEFAULT_SESSION) -> str:
+    return f"model: {model}\neffort: {effort}\nsession: {session}"
 
 
 def _valid_token(value: object, *, forbid_slash: bool = False) -> str | None:
@@ -116,11 +130,11 @@ def efforts_for_model(model: str, oc_default: OpenCodeDefault | None = None) -> 
     raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
 
 
-def read_config(path: Path) -> tuple[str, str]:
+def read_config(path: Path) -> tuple[str, str, str]:
     try:
         raw = path.read_text(encoding="utf-8")
     except FileNotFoundError:
-        return DEFAULT_MODEL, DEFAULT_EFFORT[DEFAULT_MODEL]
+        return DEFAULT_MODEL, DEFAULT_EFFORT[DEFAULT_MODEL], DEFAULT_SESSION
     content = raw[:-1] if raw.endswith("\n") else raw
     if not content:
         raise ValueError("empty config")
@@ -131,22 +145,23 @@ def read_config(path: Path) -> tuple[str, str]:
             raise ValueError(
                 f"invalid model {content!r} (expected one of: {', '.join(MODELS)})"
             )
-        return content, DEFAULT_EFFORT[content]
+        return content, DEFAULT_EFFORT[content], DEFAULT_SESSION
 
     lines = content.split("\n")
-    if len(lines) != 2:
-        raise ValueError("expected 'model=<model>' and 'effort=<effort>' lines")
+    if len(lines) not in (2, 3):
+        raise ValueError("expected 'model=<model>', 'effort=<effort>'[, 'session=<session>'] lines")
     parsed: dict[str, str] = {}
     for line in lines:
         if "=" not in line:
             raise ValueError("malformed config line")
         key, value = line.split("=", 1)
-        if key not in ("model", "effort") or key in parsed or not value:
+        if key not in ("model", "effort", "session") or key in parsed or not value:
             raise ValueError("invalid config key or value")
         parsed[key] = value
-    if set(parsed) != {"model", "effort"}:
+    if "model" not in parsed or "effort" not in parsed:
         raise ValueError("missing model or effort")
     model, effort = parsed["model"], parsed["effort"]
+    session = validate_session_name(parsed.get("session", DEFAULT_SESSION))
     if model not in MODELS:
         raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
     if model in STATIC_EFFORTS:
@@ -157,10 +172,11 @@ def read_config(path: Path) -> tuple[str, str]:
             )
     elif effort != "default" and not VARIANT_RE.fullmatch(effort):
         raise ValueError(f"invalid effort {effort!r} for opencode2")
-    return model, effort
+    return model, effort, session
 
 
-def write_config(path: Path, model: str, effort: str) -> None:
+def write_config(path: Path, model: str, effort: str, session: str) -> None:
+    session = validate_session_name(session)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp_path: Path | None = None
     try:
@@ -173,7 +189,7 @@ def write_config(path: Path, model: str, effort: str) -> None:
             delete=False,
         ) as handle:
             tmp_path = Path(handle.name)
-            handle.write(f"model={model}\neffort={effort}\n")
+            handle.write(f"model={model}\neffort={effort}\nsession={session}\n")
             handle.flush()
             os.fsync(handle.fileno())
         os.replace(tmp_path, path)
@@ -184,6 +200,135 @@ def write_config(path: Path, model: str, effort: str) -> None:
                 tmp_path.unlink()
             except OSError:
                 pass
+
+
+def parse_herdr_error_code(stderr: str) -> str | None:
+    try:
+        payload = json.loads(stderr)
+    except json.JSONDecodeError:
+        return None
+    if isinstance(payload, dict):
+        err = payload.get("error")
+        if isinstance(err, dict) and isinstance(err.get("code"), str):
+            return err["code"]
+    return None
+
+
+def _herdr_opt(flag: str, value: str) -> list[str]:
+    if value.startswith("-"):
+        return [f"{flag}={value}"]
+    return [flag, value]
+
+
+def _herdr_cmd(herdr_bin: str, session: str, *args: str) -> list[str]:
+    session = validate_session_name(session)
+    return [herdr_bin, *_herdr_opt("--session", session), *args]
+
+
+def _find_herdr() -> str:
+    binary = shutil.which("herdr")
+    if not binary:
+        raise ValueError("herdr executable not found in PATH")
+    return binary
+
+
+def _run_herdr(
+    herdr_bin: str,
+    session: str,
+    *args: str,
+    timeout: float = HERDR_CMD_TIMEOUT,
+) -> subprocess.CompletedProcess[str]:
+    try:
+        return subprocess.run(
+            _herdr_cmd(herdr_bin, session, *args),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            text=True,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired as exc:
+        raise ValueError(f"herdr command timed out for session {session!r}") from exc
+
+
+def _parse_herdr_json(res: subprocess.CompletedProcess[str], action: str) -> dict[str, object]:
+    if res.returncode != 0:
+        detail = res.stderr.strip() or f"exit status {res.returncode}"
+        raise ValueError(f"herdr {action} failed: {detail}")
+    try:
+        payload = json.loads(res.stdout)
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"herdr {action} returned invalid JSON") from exc
+    if not isinstance(payload, dict):
+        raise ValueError(f"herdr {action} returned unexpected payload")
+    return payload
+
+
+def _extract_workspaces(payload: dict[str, object]) -> list[dict[str, object]]:
+    result = payload.get("result")
+    if not isinstance(result, dict) or not isinstance(result.get("workspaces"), list):
+        raise ValueError("herdr workspace list returned unexpected result shape")
+    workspaces = result["workspaces"]
+    if not all(isinstance(ws, dict) for ws in workspaces):
+        raise ValueError("herdr workspace list returned invalid workspace entry")
+    return workspaces
+
+
+def _herdr_workspace_list(herdr_bin: str, session: str) -> list[dict[str, object]]:
+    res = _run_herdr(herdr_bin, session, "workspace", "list")
+    return _extract_workspaces(_parse_herdr_json(res, "workspace list"))
+
+
+def ensure_herdr_server(
+    herdr_bin: str,
+    session: str,
+    *,
+    timeout: float = HERDR_SERVER_START_TIMEOUT,
+    poll_interval: float = HERDR_SERVER_POLL_INTERVAL,
+) -> list[dict[str, object]]:
+    session = validate_session_name(session)
+    res = _run_herdr(herdr_bin, session, "workspace", "list")
+    if res.returncode == 0:
+        return _extract_workspaces(_parse_herdr_json(res, "workspace list"))
+    if parse_herdr_error_code(res.stderr) != "server_not_running":
+        detail = res.stderr.strip() or f"exit status {res.returncode}"
+        raise ValueError(f"herdr workspace list failed for session {session!r}: {detail}")
+
+    proc = subprocess.Popen(
+        _herdr_cmd(herdr_bin, session, "server"),
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + timeout
+    while True:
+        check = _run_herdr(herdr_bin, session, "workspace", "list")
+        if check.returncode == 0:
+            return _extract_workspaces(_parse_herdr_json(check, "workspace list"))
+        if parse_herdr_error_code(check.stderr) != "server_not_running":
+            detail = check.stderr.strip() or f"exit status {check.returncode}"
+            raise ValueError(f"herdr workspace list failed for session {session!r}: {detail}")
+        rc = proc.poll()
+        if rc is not None:
+            # Re-check once in case the server daemonized and exited 0 just after the previous probe.
+            final_check = _run_herdr(herdr_bin, session, "workspace", "list")
+            if final_check.returncode == 0:
+                return _extract_workspaces(_parse_herdr_json(final_check, "workspace list"))
+            raise ValueError(
+                f"herdr server for session {session!r} exited before becoming ready (code {rc})"
+            )
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            if proc.poll() is None:
+                proc.terminate()
+                try:
+                    proc.wait(timeout=1.0)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=1.0)
+            raise ValueError(f"timed out waiting for herdr session {session!r} server to start")
+        time.sleep(min(poll_interval, remaining))
 
 
 def build_opencode2_command(effort: str, prompt_args: list[str]) -> list[str]:
@@ -247,9 +392,11 @@ def apply_selection(
     model: str | None,
     effort: str | None,
     *,
+    session: str,
     cur_model: str | None,
     cur_effort: str | None,
 ) -> int:
+    session = validate_session_name(session)
     if model is not None and model not in MODELS:
         raise ValueError(f"invalid model {model!r} (expected one of: {', '.join(MODELS)})")
     if model is None:
@@ -271,8 +418,8 @@ def apply_selection(
         raise ValueError(
             f"invalid effort {effort!r} for {model} (expected one of: {', '.join(options)})"
         )
-    write_config(path, model, effort)
-    print(format_config(model, effort))
+    write_config(path, model, effort, session)
+    print(format_config(model, effort, session))
     return 0
 
 
@@ -291,25 +438,47 @@ def cmd_models() -> int:
     return 0
 
 
+def cmd_session(path: Path, name: str | None) -> int:
+    cur_model, cur_effort, cur_session = read_config(path)
+    if name is None:
+        print(cur_session)
+        return 0
+    new_session = validate_session_name(name)
+    write_config(path, cur_model, cur_effort, new_session)
+    print(format_config(cur_model, cur_effort, new_session))
+    return 0
+
+
 def cmd_set(
     path: Path,
     model_pos: str | None,
     effort_pos: str | None,
     model_opt: str | None,
     effort_opt: str | None,
+    session_opt: str | None,
 ) -> int:
     if model_pos is not None and model_opt is not None:
         raise ValueError("model specified both positionally and with --model")
     if effort_pos is not None and effort_opt is not None:
         raise ValueError("effort specified both positionally and with --effort")
+    if session_opt is not None:
+        validate_session_name(session_opt)
+    model_arg = model_opt if model_opt is not None else model_pos
+    effort_arg = effort_opt if effort_opt is not None else effort_pos
+    if session_opt is not None and model_arg is None and effort_arg is None:
+        cur_model, cur_effort, _ = read_config(path)
+        write_config(path, cur_model, cur_effort, session_opt)
+        print(format_config(cur_model, cur_effort, session_opt))
+        return 0
     try:
-        cur_model, cur_effort = read_config(path)
+        cur_model, cur_effort, cur_session = read_config(path)
     except (OSError, UnicodeDecodeError, ValueError):
-        cur_model, cur_effort = None, None
+        cur_model, cur_effort, cur_session = None, None, DEFAULT_SESSION
     return apply_selection(
         path,
-        model_opt if model_opt is not None else model_pos,
-        effort_opt if effort_opt is not None else effort_pos,
+        model_arg,
+        effort_arg,
+        session=session_opt if session_opt is not None else cur_session,
         cur_model=cur_model,
         cur_effort=cur_effort,
     )
@@ -319,7 +488,7 @@ def cmd_run_opencode2(path: Path, effort_opt: str | None, extra_args: list[str])
     if effort_opt is not None:
         effort = effort_opt
     else:
-        model, saved_effort = read_config(path)
+        model, saved_effort, _ = read_config(path)
         if model != "opencode2":
             raise ValueError(
                 f"current worker is {model!r}, not 'opencode2' (pass --effort to override)"
@@ -330,12 +499,130 @@ def cmd_run_opencode2(path: Path, effort_opt: str | None, extra_args: list[str])
     os.execv(argv[0], argv)
 
 
+def cmd_herdr_open(path: Path, name: str, cwd: str | None, session_opt: str | None) -> int:
+    if not name:
+        raise ValueError("workspace name is required")
+    session = (
+        validate_session_name(session_opt) if session_opt is not None else read_config(path)[2]
+    )
+    herdr_bin = _find_herdr()
+    workspaces = ensure_herdr_server(herdr_bin, session)
+    for ws in workspaces:
+        if ws.get("label") == name:
+            existing_id = ws.get("workspace_id")
+            raise ValueError(
+                f"workspace {name!r} already exists in session {session!r} "
+                f"(workspace_id={existing_id!r}); inspect or wait for it instead of creating a duplicate"
+            )
+    create_args = ["workspace", "create", *_herdr_opt("--label", name), "--no-focus"]
+    if cwd is not None:
+        create_args.extend(_herdr_opt("--cwd", cwd))
+    payload = _parse_herdr_json(_run_herdr(herdr_bin, session, *create_args), "workspace create")
+    result = payload.get("result")
+    workspace = result.get("workspace") if isinstance(result, dict) else None
+    root_pane = result.get("root_pane") if isinstance(result, dict) else None
+    workspace_id = workspace.get("workspace_id") if isinstance(workspace, dict) else None
+    pane_id = root_pane.get("pane_id") if isinstance(root_pane, dict) else None
+    terminal_id = root_pane.get("terminal_id") if isinstance(root_pane, dict) else None
+    if (
+        not isinstance(workspace_id, str)
+        or not workspace_id
+        or not isinstance(pane_id, str)
+        or not pane_id
+        or not isinstance(terminal_id, str)
+        or not terminal_id
+    ):
+        raise ValueError("herdr workspace create response missing workspace_id, pane_id, or terminal_id")
+    print(
+        json.dumps(
+            {
+                "session": session,
+                "workspace_id": workspace_id,
+                "pane_id": pane_id,
+                "terminal_id": terminal_id,
+            }
+        )
+    )
+    return 0
+
+
+def cmd_herdr_close(session: str, workspace_id: str, terminal_id: str) -> int:
+    session = validate_session_name(session)
+    if not workspace_id or not terminal_id:
+        raise ValueError("workspace_id and terminal_id are required")
+    herdr_bin = _find_herdr()
+    workspaces = _herdr_workspace_list(herdr_bin, session)
+    if not any(ws.get("workspace_id") == workspace_id for ws in workspaces):
+        raise ValueError(f"workspace {workspace_id!r} not found in session {session!r}")
+
+    tabs_payload = _parse_herdr_json(
+        _run_herdr(herdr_bin, session, "tab", "list", *_herdr_opt("--workspace", workspace_id)),
+        "tab list",
+    )
+    tabs_result = tabs_payload.get("result")
+    tabs = tabs_result.get("tabs") if isinstance(tabs_result, dict) else None
+    if not isinstance(tabs, list) or len(tabs) != 1 or not isinstance(tabs[0], dict):
+        count = len(tabs) if isinstance(tabs, list) else "invalid"
+        raise ValueError(
+            f"refusing to close workspace {workspace_id!r} in session {session!r}: "
+            f"expected 1 tab, found {count}"
+        )
+    if tabs[0].get("workspace_id") not in (None, workspace_id):
+        raise ValueError(
+            f"refusing to close workspace {workspace_id!r} in session {session!r}: "
+            "tab workspace mismatch"
+        )
+
+    panes_payload = _parse_herdr_json(
+        _run_herdr(herdr_bin, session, "pane", "list", *_herdr_opt("--workspace", workspace_id)),
+        "pane list",
+    )
+    panes_result = panes_payload.get("result")
+    panes = panes_result.get("panes") if isinstance(panes_result, dict) else None
+    if not isinstance(panes, list) or len(panes) != 1 or not isinstance(panes[0], dict):
+        count = len(panes) if isinstance(panes, list) else "invalid"
+        raise ValueError(
+            f"refusing to close workspace {workspace_id!r} in session {session!r}: "
+            f"expected 1 pane, found {count}"
+        )
+    pane = panes[0]
+    if pane.get("workspace_id") not in (None, workspace_id):
+        raise ValueError(
+            f"refusing to close workspace {workspace_id!r} in session {session!r}: "
+            "pane workspace mismatch"
+        )
+    if pane.get("terminal_id") != terminal_id:
+        raise ValueError(
+            f"refusing to close workspace {workspace_id!r} in session {session!r}: "
+            f"terminal_id mismatch (expected {terminal_id!r}, found {pane.get('terminal_id')!r})"
+        )
+
+    _parse_herdr_json(
+        _run_herdr(herdr_bin, session, "workspace", "close", workspace_id),
+        "workspace close",
+    )
+    remaining = _herdr_workspace_list(herdr_bin, session)
+    if any(ws.get("workspace_id") == workspace_id for ws in remaining):
+        raise ValueError(f"workspace {workspace_id!r} still present in session {session!r} after close")
+    print(
+        json.dumps(
+            {
+                "closed": True,
+                "session": session,
+                "workspace_id": workspace_id,
+                "terminal_id": terminal_id,
+            }
+        )
+    )
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="dev-worker",
         description=(
             "Read or configure ${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker "
-            "(default: neon / medium). Shorthand: dev-worker neon|astra|opencode2."
+            "(default: neon / medium / task-worker). Shorthand: dev-worker neon|astra|opencode2."
         ),
     )
     sub = parser.add_subparsers(dest="command", metavar="COMMAND")
@@ -344,11 +631,15 @@ def build_parser() -> argparse.ArgumentParser:
     p_effort = sub.add_parser("effort", help="Change effort while keeping the current model.")
     p_effort.add_argument("effort", nargs="?", help="Target effort (prompted if omitted).")
 
-    p_set = sub.add_parser("set", help="Set model and effort (prompted for omitted fields).")
+    p_session = sub.add_parser("session", help="Show or set the Herdr session name.")
+    p_session.add_argument("name", nargs="?", help="Target Herdr session name (shows current if omitted).")
+
+    p_set = sub.add_parser("set", help="Set model, effort, and optionally Herdr session.")
     p_set.add_argument("model_pos", nargs="?", metavar="MODEL", help="Target model.")
     p_set.add_argument("effort_pos", nargs="?", metavar="EFFORT", help="Target effort.")
     p_set.add_argument("--model", dest="model_opt", help="Target model.")
     p_set.add_argument("--effort", dest="effort_opt", help="Target effort.")
+    p_set.add_argument("--session", dest="session_opt", help="Target Herdr session name.")
 
     p_run = sub.add_parser(
         "run-opencode2",
@@ -360,6 +651,22 @@ def build_parser() -> argparse.ArgumentParser:
         nargs=argparse.REMAINDER,
         help="Prompt arguments passed after '--' to opencode2 run.",
     )
+
+    p_open = sub.add_parser(
+        "herdr-open",
+        help="Ensure the Herdr session server is running and create a new --no-focus workspace.",
+    )
+    p_open.add_argument("name", metavar="NAME", help="Workspace label.")
+    p_open.add_argument("--cwd", dest="cwd", help="Working directory for the new workspace.")
+    p_open.add_argument("--session", dest="session_opt", help="Override Herdr session name.")
+
+    p_close = sub.add_parser(
+        "herdr-close",
+        help="Verify ownership (session, workspace, terminal_id) and close a created Herdr workspace.",
+    )
+    p_close.add_argument("session", metavar="SESSION", help="Fixed Herdr session name.")
+    p_close.add_argument("workspace_id", metavar="WORKSPACE_ID", help="Created workspace ID.")
+    p_close.add_argument("terminal_id", metavar="TERMINAL_ID", help="Created root pane terminal ID.")
     return parser
 
 
@@ -367,28 +674,50 @@ def main(argv: list[str]) -> int:
     path = config_path()
     try:
         if not argv:
-            model, effort = read_config(path)
-            print(format_config(model, effort))
+            model, effort, session = read_config(path)
+            print(format_config(model, effort, session))
             return 0
         if len(argv) == 1 and argv[0] in MODELS:
             model = argv[0]
             effort = DEFAULT_EFFORT[model]
-            write_config(path, model, effort)
-            print(format_config(model, effort))
+            try:
+                _, _, session = read_config(path)
+            except (UnicodeDecodeError, ValueError):
+                session = DEFAULT_SESSION
+            write_config(path, model, effort, session)
+            print(format_config(model, effort, session))
             return 0
 
         args = build_parser().parse_args(argv)
         if args.command == "models":
             return cmd_models()
         if args.command == "effort":
-            cur_model, cur_effort = read_config(path)
+            cur_model, cur_effort, cur_session = read_config(path)
             return apply_selection(
-                path, cur_model, args.effort, cur_model=cur_model, cur_effort=cur_effort
+                path,
+                cur_model,
+                args.effort,
+                session=cur_session,
+                cur_model=cur_model,
+                cur_effort=cur_effort,
             )
+        if args.command == "session":
+            return cmd_session(path, args.name)
         if args.command == "set":
-            return cmd_set(path, args.model_pos, args.effort_pos, args.model_opt, args.effort_opt)
+            return cmd_set(
+                path,
+                args.model_pos,
+                args.effort_pos,
+                args.model_opt,
+                args.effort_opt,
+                args.session_opt,
+            )
         if args.command == "run-opencode2":
             return cmd_run_opencode2(path, args.effort_opt, args.prompt)
+        if args.command == "herdr-open":
+            return cmd_herdr_open(path, args.name, args.cwd, args.session_opt)
+        if args.command == "herdr-close":
+            return cmd_herdr_close(args.session, args.workspace_id, args.terminal_id)
     except KeyboardInterrupt:
         print("\ndev-worker: cancelled", file=sys.stderr)
         return 130

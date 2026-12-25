@@ -44,7 +44,7 @@ description: >-
 
 親はオーケストレーション専任（要件整理・起票・設計判断・作業指示・一次検品・`review --from agy` / `--from codex`・統合・push・`bump-tag`・`task-server` の完了更新・最小限の外部操作）とする。親自身のモデルと独立検品の仕組みは、作業担当の選択にかかわらず維持する。
 
-各タスクは着手時に `Neon一括`（`neon`）・`拘束Astra`（`astra`）・`OpenCode`（`opencode2`）からルートと effort を決めて固定し、選んだルートと effort を 1 行で明示する。作業中のタスクは途中でルートや設定を変えない。モデルの優先順は「明示指定 > `worker:*` タグ（`worker:neon` / `worker:astra` / `worker:opencode2`） > ローカル既定（`~/.local/bin/dev-worker`、未設定時は `neon`）」、effort の優先順は「明示指定 > `effort:<level>` タグ > 選択モデルがローカル既定と同じ場合のみローカルの effort > それ以外は選択モデルの既定（`neon` / `astra` は `medium`、`opencode2` は `default`）」とする。設定ファイルが壊れてエラーになった場合や選んだルートの実行手段が使えない場合は、黙って別モデルへ切り替えずエラーを報告して止まる。
+各タスクは着手時に `Neon一括`（`neon`）・`拘束Astra`（`astra`）・`OpenCode`（`opencode2`）からルートと effort を決めて固定し、選んだルートと effort を 1 行で明示する。作業中のタスクは途中でルートや設定（Herdr セッションを含む）を変えない。モデルの優先順は「明示指定 > `worker:*` タグ（`worker:neon` / `worker:astra` / `worker:opencode2`） > ローカル既定（`~/.local/bin/dev-worker`、未設定時は `neon`）」、effort の優先順は「明示指定 > `effort:<level>` タグ > 選択モデルがローカル既定と同じ場合のみローカルの effort > それ以外は選択モデルの既定（`neon` / `astra` は `medium`、`opencode2` は `default`）」とする。設定ファイルが壊れてエラーになった場合や選んだルートの実行手段が使えない場合は、黙って別モデルや別セッションへ切り替えずエラーを報告して止まる。`dev-worker` の設定変更だけでは worker を起動しない。
 
 `Neon一括`（`neon`）では、専用 worktree の実装・検証・標準検証・`task/<id>` への commit を作業者が担い、親が検品・統合・push・リリース・完了更新を担う。親自身が Neon で effort も一致し `invoke_subagent` を使える場合のみ `invoke_subagent`（`TypeName="self"`, `Role="Task Implementer"`, `Model="inherit"`）を使い、親が Neon 以外・effort 不一致・非対応 runtime では [herdr-worker](../herdr-worker/SKILL.md) で `-- --model gemini-4-neon-<effort>` を指定して Neon 作業者を起動する。大規模な事前コード調査も選んだ作業者側（親が Neon かつ effort 一致なら `research` サブエージェント、それ以外は [herdr-worker](../herdr-worker/SKILL.md) の Neon 作業者）へ委譲し、差し戻しや再試行も同じ Neon ルートのまま同じ worktree で修正する。
 
@@ -68,7 +68,7 @@ worktree にコード変更が無い純粋な運用作業だけは新規 worker 
 - `拘束Astra` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、競合時は対象外として報告する。`git fetch origin` 後、最新の既定ブランチから `task/<id>` の専用 worktree と出力先を作る。指示を標準入力で渡し、`~/.local/bin/codex-worker /tmp/worktrees/task-<id> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id> --effort <effort>` を実行する。画像は `--image <FILE>`、必要な場合だけ `--allow-mcp`・`--offline` を使う。
 - `OpenCode` は親が `task_get(id)` と `task_move(id, to="wip", expected_status="ready")` で着手し、専用 worktree（`/tmp/worktrees/task-<id>`、ブランチ `task/<id>`）を作る。worktree を作業ディレクトリにして `~/.local/bin/dev-worker run-opencode2 --effort <effort> -- "<依頼>"` を実行する。
 
-待機中は完了通知か長めの待ち時間を使う。短い間隔の空振り確認・同じログの再取得を避け、異常時は新しい出力と停止理由を確認する。ワーカーの `blocked` が環境や権限の問題なら、親が既存の授権内で必要な準備だけ行い同じ worktree で再開する。未決の製品判断は理由を報告する。
+待機中は完了通知か長めの待ち時間を使う。短い間隔の空振り確認・同じログの再取得を避け、異常時は新しい出力と停止理由を確認する。ワーカーの `blocked` が環境や権限の問題なら、親が既存の授権内で必要な準備だけ行い同じ worktree で再開する。未決の製品判断は理由を報告する。Herdr 経由で起動したワーカーは [herdr-worker](../herdr-worker/SKILL.md) に従い、固定した `--session` で操作し、起動エラー・中断・成功・検品差し戻し後の完了に合わせて片付け、親の終了前に作成した workspace が残っていないことを確認する。
 
 ### 2. Merge 前の一次情報検品（Pre-Merge Gate）
 
