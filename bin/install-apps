@@ -469,19 +469,6 @@ install_chrome_devtools() {
 }
 
 # ---------------------------------------------------------------------------
-# Agent tools (yomiyasu) — versioned by home-server's agent-tools-update
-# ---------------------------------------------------------------------------
-install_agent_tools() {
-  updater="$HOME/.local/bin/agent-tools-update"
-  if [ ! -x "$updater" ]; then
-    echo "==> Skipping yomiyasu: install the agent-tools updater from home-server (make -C systemd install-agent-tools)"
-    return
-  fi
-  echo "==> Updating yomiyasu with agent-tools-update..."
-  "$updater"
-}
-
-# ---------------------------------------------------------------------------
 
 if [ "${1:-}" = "--run-step" ]; then
   case "$2" in
@@ -495,7 +482,7 @@ fi
 # steps while preserving fail-fast `set -e` semantics inside each step.
 failed=""
 for step in install_agent_clis install_pen install_delta \
-  install_age install_sops install_obscura install_chrome_devtools install_agent_tools; do
+  install_age install_sops install_obscura install_chrome_devtools; do
   if ! bash "$0" --run-step "$step"; then
     failed="$failed $step"
   fi

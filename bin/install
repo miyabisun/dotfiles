@@ -146,7 +146,6 @@ link "agent/common/bin/knowledge-guard" "$HOME/.local/bin"
 link "agent/common/bin/agent-test" "$HOME/.local/bin"
 link "agent/common/bin/bump-tag" "$HOME/.local/bin"
 link "agent/common/bin/with-timeout" "$HOME/.local/bin"
-link "agent/common/bin/yomiyasu-lint" "$HOME/.local/bin"
 link "agent/common/bin/cd4a" "$HOME/.local/bin"
 link "agent/orca/setup" "$HOME/.local/bin/orca-agents-setup"
 for rel in \
@@ -155,7 +154,8 @@ for rel in \
   "meiseki-rewrite:agent/common/bin/meiseki-rewrite" \
   "review:agent/common/bin/review" \
   "tmux-mux:config/tmux/bin/tmux-mux" \
-  "tmux-session-picker:config/tmux/bin/tmux-session-picker"; do
+  "tmux-session-picker:config/tmux/bin/tmux-session-picker" \
+  "yomiyasu-lint:agent/common/bin/yomiyasu-lint"; do
   name="${rel%%:*}"
   target="$(pwd)/${rel#*:}"
   if [ -L "$HOME/.local/bin/$name" ] \

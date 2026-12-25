@@ -204,7 +204,12 @@ fi
 
 grep -F "Failed to install Codex CLI" "$test_root/failure.out" >/dev/null
 # A failed installer must not prevent later steps from running.
-grep -F "Skipping yomiyasu" "$test_root/failure.out" >/dev/null
+grep -F "chrome-devtools already installed" "$test_root/failure.out" >/dev/null
+test -x "$failure_home/.local/bin/pen"
+if grep -Fi "yomiyasu" "$test_root/first-run.out" "$test_root/failure.out" >/dev/null; then
+  echo "install-apps must not run retired yomiyasu step" >&2
+  exit 1
+fi
 test -z "$(find "$failure_tmp" -mindepth 1 -print -quit)"
 
 run_failure_home="$test_root/run-failure-home"
@@ -254,38 +259,6 @@ FORGE_BASE_URL=https://forge.example.test/ FORGE_OWNER=custom-owner FORGEJO_TOKE
 grep -Fx 'Authorization: token private-token' "$args_log" >/dev/null
 test "$("$pen" --version)" = 'pen 0.1.3'
 test -z "$(find "$fake_home/.local/bin" -name '.pen.*' -print -quit)"
-
-# Agent tools (yomiyasu): home-server's agent-tools updater owns versions;
-# install-apps runs the updater once if present and skips otherwise.
-agent_tools_home="$test_root/agent-tools-home"
-mkdir -p "$agent_tools_home/.local/bin"
-run_agent_tools() {
-  env PATH="$fake_bin:/usr/bin:/bin" HOME="$agent_tools_home" \
-    bash "$repo_root/bin/install-apps" --run-step install_agent_tools
-}
-agent_tools_runs() {
-  cat "$agent_tools_home/updater.log" 2>/dev/null | grep -Fxc run || true
-}
-
-run_agent_tools >"$test_root/agent-tools-1.out"
-grep -F "Skipping yomiyasu" "$test_root/agent-tools-1.out" >/dev/null
-test "$(agent_tools_runs)" -eq 0
-
-cat >"$agent_tools_home/.local/bin/agent-tools-update" <<'STUB'
-#!/usr/bin/env bash
-echo run >>"$HOME/updater.log"
-exit "${INSTALL_APPS_TEST_UPDATER_EXIT:-0}"
-STUB
-chmod +x "$agent_tools_home/.local/bin/agent-tools-update"
-run_agent_tools >"$test_root/agent-tools-2.out"
-test "$(agent_tools_runs)" -eq 1
-
-# updater が上げられなかったら install-apps も失敗を返す
-if INSTALL_APPS_TEST_UPDATER_EXIT=1 run_agent_tools >"$test_root/agent-tools-3.out" 2>&1; then
-  echo "install-apps must fail when agent-tools-update fails" >&2
-  exit 1
-fi
-test "$(agent_tools_runs)" -eq 2
 
 # chrome-devtools-mcp (CLI)
 cd4a_bin="$test_root/cd4a-bin"

@@ -130,10 +130,10 @@ Orca は専用 HOME（既定: `~/.local/share/orca-ide/home`、`ORCA_USER_DATA_P
 |---|---|---|
 | `$ORCA_IDE_HOME/.agents/skills` | `agent/common/skills` へのリンク | 共通スキル群 |
 | `$ORCA_IDE_HOME/.codex/AGENTS.md` / `.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` へのリンク | 共通規約 |
-| `$ORCA_IDE_HOME/.codex/hooks` | `agent/codex/hooks` へのリンク | Markdown lint 等の hook 本体 |
-| `$ORCA_IDE_HOME/.local/bin/{agent-test,bump-tag,cd4a,sec,with-timeout,yomiyasu-lint}` | `dotfiles` へのリンク | 開発用コマンド |
+| `$ORCA_IDE_HOME/.codex/hooks` | `agent/codex/hooks` へのリンク | Codex 用 hook スクリプト |
+| `$ORCA_IDE_HOME/.local/bin/{agent-test,bump-tag,cd4a,sec,with-timeout}` | `dotfiles` へのリンク | 開発用コマンド |
 | `$ORCA_IDE_HOME/.bashrc` / `.profile` / `.zshrc` / `.zprofile` | `# DOTFILES_ORCA_START` 管理ブロック | `PATH`・`KNOWLEDGE_REPO`・`AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1` の設定 |
-| `$ORCA_IDE_HOME/.codex/hooks.json` | 通常ファイルへ冪等マージ | Orca の状態フック（先頭維持）と `agent-test` / `yomiyasu-lint` を重複なしで併存 |
+| `$ORCA_IDE_HOME/.codex/hooks.json` | 通常ファイルへ冪等マージ | Orca の状態フック（先頭維持）と `agent-test` を重複なしで併存 |
 | `$ORCA_IDE_HOME/.codex/config.toml` | 通常ファイルへ冪等反映 | Orca の `hooks.state` を保持しつつ `approval_policy = "never"`、`sandbox_mode = "danger-full-access"`、`model_reasoning_effort = "medium"`、`service_tier = "default"`、`[features].hooks = true`、`[features].multi_agent = false` を設定 |
 
 ## 起動モードと権限の実効引数

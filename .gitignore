@@ -6,6 +6,3 @@ config/nvim/colorscheme.txt
 
 # local Python bytecode (herdr helpers and anything else)
 __pycache__/
-
-# home-server's agent-tools updater links the upstream yomiyasu skill here through ~/.agents/skills.
-agent/common/skills/yomiyasu

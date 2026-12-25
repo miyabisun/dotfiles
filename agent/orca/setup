@@ -22,6 +22,7 @@ START_MARK = "# DOTFILES_ORCA_START"
 END_MARK = "# DOTFILES_ORCA_END"
 ORCA_HOOK_MARKER = "orca-agent-hook-form="
 EXCLUDED_DEV_HOOK_PATTERNS = ("herdr-agent-state.sh",)
+RETIRED_DEV_HOOK_PATTERNS = ("yomiyasu-lint-markdown.sh",)
 
 HELPER_BIN_LINKS = (
     ("agent-test", "agent/common/bin/agent-test"),
@@ -29,11 +30,11 @@ HELPER_BIN_LINKS = (
     ("cd4a", "agent/common/bin/cd4a"),
     ("sec", "bin/sec"),
     ("with-timeout", "agent/common/bin/with-timeout"),
-    ("yomiyasu-lint", "agent/common/bin/yomiyasu-lint"),
 )
 
 RETIRED_HELPER_BIN_LINKS = (
     ("review", "agent/common/bin/review"),
+    ("yomiyasu-lint", "agent/common/bin/yomiyasu-lint"),
 )
 
 CODEX_TOP_LEVEL_DEFAULTS = (
@@ -92,8 +93,45 @@ def _group_signature(group: dict) -> tuple[str | None, tuple[str, ...]]:
     return (matcher if isinstance(matcher, str) else None, cmds)
 
 
+def _is_retired_dev_hook(hook: object) -> bool:
+    if not isinstance(hook, dict):
+        return False
+    cmd = str(hook.get("command", ""))
+    if ORCA_HOOK_MARKER in cmd:
+        return False
+    return any(pat in cmd for pat in RETIRED_DEV_HOOK_PATTERNS)
+
+
+def _prune_retired_hooks(hooks_map: dict) -> None:
+    for event, raw_groups in list(hooks_map.items()):
+        if not isinstance(raw_groups, list):
+            continue
+        changed = False
+        kept_groups = []
+        for group in raw_groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list):
+                kept_groups.append(group)
+                continue
+            hooks = group["hooks"]
+            kept_hooks = [h for h in hooks if not _is_retired_dev_hook(h)]
+            if len(kept_hooks) != len(hooks):
+                changed = True
+                if kept_hooks:
+                    entry = copy.deepcopy(group)
+                    entry["hooks"] = kept_hooks
+                    kept_groups.append(entry)
+            else:
+                kept_groups.append(group)
+        if changed:
+            if kept_groups:
+                hooks_map[event] = kept_groups
+            else:
+                del hooks_map[event]
+
+
 def _filter_dev_groups(groups: list) -> list[dict]:
     filtered: list[dict] = []
+    skip_patterns = EXCLUDED_DEV_HOOK_PATTERNS + RETIRED_DEV_HOOK_PATTERNS
     for group in groups:
         if not isinstance(group, dict):
             continue
@@ -101,7 +139,7 @@ def _filter_dev_groups(groups: list) -> list[dict]:
             copy.deepcopy(h)
             for h in group.get("hooks", [])
             if isinstance(h, dict)
-            and not any(pat in str(h.get("command", "")) for pat in EXCLUDED_DEV_HOOK_PATTERNS)
+            and not any(pat in str(h.get("command", "")) for pat in skip_patterns)
         ]
         if not hooks:
             continue
@@ -118,6 +156,8 @@ def merge_codex_hooks(existing: dict | None, source: dict) -> dict:
     if not isinstance(hooks_map, dict):
         hooks_map = {}
         result["hooks"] = hooks_map
+
+    _prune_retired_hooks(hooks_map)
 
     source_hooks = source.get("hooks", {}) if isinstance(source, dict) else {}
     for event, raw_groups in source_hooks.items():

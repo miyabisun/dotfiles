@@ -80,6 +80,7 @@ mkdir -p "$home1/.local/bin"
 ln -s "$repo_copy/agent/common/bin/meiseki" "$home1/.local/bin/meiseki"
 ln -s "$repo_copy/agent/common/bin/meiseki-lint" "$home1/.local/bin/meiseki-lint"
 ln -s "$repo_copy/agent/common/bin/review" "$home1/.local/bin/review"
+ln -s "$repo_copy/agent/common/bin/yomiyasu-lint" "$home1/.local/bin/yomiyasu-lint"
 ln -s "$repo_copy/config/tmux/bin/tmux-session-picker" "$home1/.local/bin/tmux-session-picker"
 ln -s "$repo_copy/config/tmux/bin/tmux-mux" "$home1/.local/bin/tmux-mux"
 ln -s /opt/elsewhere/meiseki-rewrite "$home1/.local/bin/meiseki-rewrite"
@@ -110,7 +111,6 @@ managed_links="
 .local/bin/agent-test agent/common/bin/agent-test
 .local/bin/bump-tag agent/common/bin/bump-tag
 .local/bin/with-timeout agent/common/bin/with-timeout
-.local/bin/yomiyasu-lint agent/common/bin/yomiyasu-lint
 .local/bin/cd4a agent/common/bin/cd4a
 .local/bin/orca-agents-setup agent/orca/setup
 .config/sheldon/plugins.toml config/zsh/plugins.toml
@@ -134,7 +134,7 @@ while read -r link_rel target_rel; do
   fi
 done <<<"$managed_links"
 
-for retired in meiseki meiseki-lint review tmux-session-picker tmux-mux; do
+for retired in meiseki meiseki-lint review tmux-session-picker tmux-mux yomiyasu-lint; do
   test ! -L "$home1/.local/bin/$retired"
   test ! -e "$home1/.local/bin/$retired"
 done
@@ -183,6 +183,7 @@ seed_rc "$home_legacy"
 mkdir -p "$home_legacy/.codex" "$home_legacy/.claude/rules" "$home_legacy/.grok" "$home_legacy/.local/bin"
 ln -s "$repo_copy/agent/codex/config.toml" "$home_legacy/.codex/config.toml"
 ln -s /opt/elsewhere/review "$home_legacy/.local/bin/review"
+ln -s /opt/elsewhere/yomiyasu-lint "$home_legacy/.local/bin/yomiyasu-lint"
 ln -s "$repo_copy/agent/common/skills" "$home_legacy/.claude/skills"
 ln -s "$repo_copy/agent/claude/hooks" "$home_legacy/.claude/hooks"
 ln -s "$repo_copy/agent/common/rules/GLOBAL.md" "$home_legacy/.claude/rules/GLOBAL.md"
@@ -212,6 +213,7 @@ test "$(cat "$home_legacy/.claude/settings.json")" = 'keep user claude config'
 test "$(cat "$home_legacy/.grok/config.toml")" = 'keep user grok config'
 test "$(readlink "$home_legacy/.claude/GLOBAL.md")" = "$test_root/external-claude-rule"
 test "$(readlink "$home_legacy/.local/bin/review")" = /opt/elsewhere/review
+test "$(readlink "$home_legacy/.local/bin/yomiyasu-lint")" = /opt/elsewhere/yomiyasu-lint
 
 home_grok_link="$test_root/home-grok-link"
 seed_rc "$home_grok_link"

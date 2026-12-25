@@ -45,6 +45,16 @@ with tempfile.TemporaryDirectory() as temp:
 
     install()
     launch_hooks()
+    installed_hooks = json.loads((home / '.codex/hooks.json').read_text())['hooks']
+    assert set(installed_hooks.keys()) == {'PreToolUse', 'Stop', 'SessionStart'}, installed_hooks
+    assert not any(
+        'yomiyasu-lint-markdown.sh' in h.get('command', '')
+        for groups in installed_hooks.values()
+        for g in groups
+        for h in g.get('hooks', [])
+    )
+    assert not (home / '.local/bin/yomiyasu-lint').exists()
+    assert not (home / '.local/bin/yomiyasu-lint').is_symlink()
     fresh_config = tomllib.loads((home / '.codex/config.toml').read_text())
     assert fresh_config['model_reasoning_effort'] == 'medium'
     assert fresh_config['model'] == 'gpt-6.3-astra'

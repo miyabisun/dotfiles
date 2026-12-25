@@ -49,14 +49,85 @@ def run_unit_tests(mod):
     session_cmds = [h["command"] for g in merged1["hooks"]["SessionStart"] for h in g["hooks"]]
     assert not any("herdr-agent-state.sh" in c for c in session_cmds), session_cmds
 
-    # Dotfiles dev hooks are present once each.
+    # Dotfiles dev hooks are present once each (no PostToolUse dev hook).
     pre_cmds = [h["command"] for g in merged1["hooks"]["PreToolUse"] for h in g["hooks"]]
     post_cmds = [h["command"] for g in merged1["hooks"]["PostToolUse"] for h in g["hooks"]]
     stop_cmds = [h["command"] for g in merged1["hooks"]["Stop"] for h in g["hooks"]]
     assert sum("agent-test" in c for c in pre_cmds) == 1
-    assert sum("yomiyasu-lint-markdown.sh" in c for c in post_cmds) == 1
+    assert post_cmds == [orca_hook_cmd], post_cmds
     assert sum("agent-test" in c for c in stop_cmds) == 1
     assert mod.count_duplicate_hooks(merged1) == 0
+
+    # 1b. merge_codex_hooks idempotently strips retired yomiyasu-lint-markdown.sh hooks and
+    # any groups/events emptied by their removal, while keeping Orca index 0 and user/agent-test hooks.
+    stale_yomiyasu_cmd = 'bash "$HOME/.codex/hooks/yomiyasu-lint-markdown.sh"'
+    stale_existing = {
+        "hooks": {
+            "SessionStart": [{"hooks": [{"type": "command", "command": orca_hook_cmd, "timeout": 10}]}],
+            "PreToolUse": [
+                {"hooks": [{"type": "command", "command": orca_hook_cmd, "timeout": 10}]},
+                {"matcher": "^Bash$", "hooks": [{"type": "command", "command": 'python3 "$HOME/.local/bin/agent-test" hook', "timeout": 30}]},
+            ],
+            "PostToolUse": [
+                {"hooks": [{"type": "command", "command": orca_hook_cmd, "timeout": 10}]},
+                {
+                    "matcher": "^apply_patch$",
+                    "hooks": [
+                        {
+                            "type": "command",
+                            "command": stale_yomiyasu_cmd,
+                            "timeout": 60,
+                            "statusMessage": "Markdown の日本語 lint (yomiyasu)",
+                        }
+                    ],
+                },
+            ],
+            "Stop": [{"hooks": [{"type": "command", "command": orca_hook_cmd, "timeout": 10}]}],
+        }
+    }
+    pruned1 = mod.merge_codex_hooks(stale_existing, source_hooks)
+    pruned2 = mod.merge_codex_hooks(pruned1, source_hooks)
+    assert pruned1 == pruned2, "pruning retired hooks must be idempotent"
+    assert pruned1["hooks"]["PostToolUse"] == [
+        {"hooks": [{"type": "command", "command": orca_hook_cmd, "timeout": 10}]}
+    ]
+    assert pruned1["hooks"]["PreToolUse"][0]["hooks"][0]["command"] == orca_hook_cmd
+    assert pruned1["hooks"]["Stop"][0]["hooks"][0]["command"] == orca_hook_cmd
+    assert not any(
+        "yomiyasu-lint-markdown.sh" in h.get("command", "")
+        for groups in pruned1["hooks"].values()
+        for g in groups
+        for h in g.get("hooks", [])
+    )
+
+    # Event emptied solely by retired hook pruning is removed; mixed groups retain sibling hooks.
+    only_stale = {
+        "hooks": {
+            "PostToolUse": [
+                {"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": stale_yomiyasu_cmd}]},
+            ]
+        }
+    }
+    pruned_only = mod.merge_codex_hooks(only_stale, source_hooks)
+    assert "PostToolUse" not in pruned_only["hooks"], pruned_only["hooks"]
+
+    mixed_group = {
+        "hooks": {
+            "PostToolUse": [
+                {
+                    "matcher": "^apply_patch$",
+                    "hooks": [
+                        {"type": "command", "command": "echo keep-user-hook"},
+                        {"type": "command", "command": stale_yomiyasu_cmd},
+                    ],
+                }
+            ]
+        }
+    }
+    pruned_mixed = mod.merge_codex_hooks(mixed_group, source_hooks)
+    assert pruned_mixed["hooks"]["PostToolUse"] == [
+        {"matcher": "^apply_patch$", "hooks": [{"type": "command", "command": "echo keep-user-hook"}]}
+    ]
 
     # 2. update_codex_config_toml preserves Orca hooks.state and adds safe defaults & features.
     existing_toml = (
@@ -146,14 +217,33 @@ def run_integration_test():
             REPO / "agent/codex/hooks.json": (REPO / "agent/codex/hooks.json").read_bytes(),
         }
 
-        # Seed a symlinked hooks.json inside orca_home to verify it gets converted to a regular file
-        # without writing through to the symlink target.
+        # Seed a symlinked hooks.json inside orca_home containing a stale yomiyasu hook to verify
+        # it gets converted to a regular file (without mutating the target) and strips retired hooks.
         sentinel_target = root / "sentinel-hooks.json"
-        sentinel_target.write_text('{"hooks":{}}\n')
+        sentinel_initial = json.dumps(
+            {
+                "hooks": {
+                    "PostToolUse": [
+                        {
+                            "matcher": "^apply_patch$",
+                            "hooks": [
+                                {
+                                    "type": "command",
+                                    "command": 'bash "$HOME/.codex/hooks/yomiyasu-lint-markdown.sh"',
+                                    "timeout": 60,
+                                }
+                            ],
+                        }
+                    ]
+                }
+            }
+        ) + "\n"
+        sentinel_target.write_text(sentinel_initial)
         (orca_home / ".codex/hooks.json").symlink_to(sentinel_target)
         (orca_home / ".gemini/config/hooks.json").write_text('{"orca-status":{"Stop":[]}}\n')
         (orca_home / ".local/bin").mkdir(parents=True, exist_ok=True)
         (orca_home / ".local/bin/review").symlink_to(REPO / "agent/common/bin/review")
+        (orca_home / ".local/bin/yomiyasu-lint").symlink_to(REPO / "agent/common/bin/yomiyasu-lint")
 
         # Fake orca-ide CLI that installs Orca's codex hook idempotently on `agent hooks on`.
         orca_stub = fake_bin / "orca-ide"
@@ -321,7 +411,7 @@ def run_integration_test():
             # Verify symlinked hooks.json in orca_home became a regular file and sentinel stayed untouched.
             orca_hooks_path = orca_home / ".codex/hooks.json"
             assert orca_hooks_path.is_file() and not orca_hooks_path.is_symlink()
-            assert sentinel_target.read_text() == '{"hooks":{}}\n'
+            assert sentinel_target.read_text() == sentinel_initial
 
             # Verify host files stayed byte-for-byte unchanged and symlink stayed intact.
             assert host_codex_hooks.is_symlink()
@@ -330,17 +420,19 @@ def run_integration_test():
                 assert p.read_bytes() == content, f"host/repo file modified: {p}"
 
             # Verify shared rules, skills, hooks dir, and helper bins are linked in orca_home,
-            # while the checkout-targeted review symlink was removed.
+            # while checkout-targeted retired symlinks were removed.
             assert os.readlink(orca_home / ".agents/skills") == str(REPO / "agent/common/skills")
             assert os.readlink(orca_home / ".codex/AGENTS.md") == str(REPO / "agent/common/rules/GLOBAL.md")
             assert os.readlink(orca_home / ".gemini/AGENTS.md") == str(REPO / "agent/common/rules/GLOBAL.md")
             assert os.readlink(orca_home / ".codex/hooks") == str(REPO / "agent/codex/hooks")
             assert os.readlink(orca_home / ".local/bin/agent-test") == str(REPO / "agent/common/bin/agent-test")
-            assert not (orca_home / ".local/bin/review").exists()
-            assert not (orca_home / ".local/bin/review").is_symlink()
+            for retired_bin in ("review", "yomiyasu-lint"):
+                assert not (orca_home / ".local/bin" / retired_bin).exists()
+                assert not (orca_home / ".local/bin" / retired_bin).is_symlink()
 
-            # A user-owned review symlink pointing elsewhere must stay untouched across apply.
+            # User-owned symlinks pointing elsewhere must stay untouched across apply.
             (orca_home / ".local/bin/review").symlink_to("/opt/elsewhere/review")
+            (orca_home / ".local/bin/yomiyasu-lint").symlink_to("/opt/elsewhere/yomiyasu-lint")
             res_ext = subprocess.run(
                 [str(SETUP_PATH), "apply", "--orca-bin", str(orca_stub), "--skip-runtime"],
                 env=env,
@@ -349,7 +441,9 @@ def run_integration_test():
             )
             assert res_ext.returncode == 0, res_ext.stderr
             assert os.readlink(orca_home / ".local/bin/review") == "/opt/elsewhere/review"
+            assert os.readlink(orca_home / ".local/bin/yomiyasu-lint") == "/opt/elsewhere/yomiyasu-lint"
             (orca_home / ".local/bin/review").unlink()
+            (orca_home / ".local/bin/yomiyasu-lint").unlink()
 
             # Verify RPC applied full-access permission, Terminal default, status hooks, and headless agy env.
             assert rpc_state["agentPermissionDefault"] == "full-access"
@@ -363,10 +457,19 @@ def run_integration_test():
                 rc_text = (orca_home / rc_name).read_text(encoding="utf-8")
                 assert "AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1" in rc_text, rc_name
 
-            # Verify every dotfiles dev hook in orca_home/.codex/hooks.json executes cleanly with HOME=orca_home.
+            # Verify every dotfiles dev hook in orca_home/.codex/hooks.json executes cleanly with HOME=orca_home,
+            # and retired PostToolUse yomiyasu hook was stripped while Orca's hook stayed at index 0.
             hooks_data = json.loads(orca_hooks_path.read_text())
+            post_dev_cmds = [
+                h["command"]
+                for g in hooks_data["hooks"]["PostToolUse"]
+                for h in g["hooks"]
+                if "orca-agent-hook-form" not in h["command"]
+            ]
+            assert post_dev_cmds == [], post_dev_cmds
+            assert "orca-agent-hook-form=" in hooks_data["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
             hook_env = dict(env, HOME=str(orca_home), XDG_STATE_HOME=str(orca_home / ".local/state"))
-            for event in ("PreToolUse", "PostToolUse", "Stop"):
+            for event in ("PreToolUse", "Stop"):
                 dev_cmds = [
                     h["command"]
                     for g in hooks_data["hooks"][event]
@@ -397,6 +500,8 @@ def run_integration_test():
             assert secret_token not in status_res.stdout + status_res.stderr
             status = json.loads(status_res.stdout)
             assert ".local/bin/review" not in status["links"]
+            assert ".local/bin/yomiyasu-lint" not in status["links"]
+            assert status["codex_hooks"]["dev_events"] == ["PreToolUse", "Stop"]
             assert status["codex_config"]["model_reasoning_effort"] == "medium"
             assert status["codex_config"]["service_tier"] == "default"
             assert status["codex_config"]["features_hooks"] is True

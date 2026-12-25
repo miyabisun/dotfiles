@@ -36,24 +36,6 @@ It skips the final `agy install`, so `.bashrc` and `.zshrc` stay unchanged; `bin
 A checksum mismatch installs nothing. An installed `agy` updates itself, so the step leaves it alone.
 Sign in once with an interactive `agy` session before using headless `agy -p`.
 
-## Agent tools: yomiyasu
-
-[yomiyasu](https://github.com/nanaism/yomiyasu) is an Agent Skill that refines Japanese prose.
-Its deterministic linter runs as `yomiyasu-lint`; see `yomiyasu-lint --help` for the options.
-Its version belongs to the agent-tools updater in
-[home-server](https://github.com/miyabisun/home-server/blob/main/systemd/README.md#agent-tools).
-A daily systemd timer follows the upstream's latest release, checks the tool, and goes back on failure.
-yomiyasu is linked at `~/.agents/skills/yomiyasu`, which the agents read as `agent/common/skills`; Git ignores the link there.
-
-`bin/install-apps` keeps no versions. When `~/.local/bin/agent-tools-update` exists, it runs the updater once:
-
-```bash
-bash bin/install-apps --run-step install_agent_tools
-```
-
-Without the updater, the step is skipped.
-The updater refuses downgrades, so running `install-apps` again never lowers a version.
-
 ## Checkout sync
 
 `sync-checkouts` keeps long-lived checkouts on their upstream branch, like a Git watchtower.

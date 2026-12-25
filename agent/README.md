@@ -5,7 +5,7 @@ AI agent の tooling はすべて `agent/` 以下にある。
 ```
 agent/
 ├── common/          # Shared across tools
-│   ├── bin/         # Shared CLI helpers (agent-test, bump-tag, cd4a, codex-worker, yomiyasu-lint, …)
+│   ├── bin/         # Shared CLI helpers (agent-test, bump-tag, cd4a, codex-worker, …)
 │   ├── rules/       # GLOBAL.md
 │   └── skills/      # Agent Skills (SKILL.md)
 ├── codex/           # Codex CLI only
@@ -25,7 +25,7 @@ agent/
 | `~/.codex/AGENTS.md`, `~/.gemini/AGENTS.md` | `agent/common/rules/GLOBAL.md` |
 | `~/.codex/ergo.config.toml`, `~/.codex/hooks`, `~/.codex/hooks.json`, `~/.codex/herdr-agent-state.sh` | `agent/codex/*` |
 | `~/.config/cd4a/config.json` | `config/cd4a/config.json` |
-| `~/.local/bin/{agent-test,bump-tag,cd4a,codex-worker,dev-worker,knowledge-guard,orca-agents-setup,with-timeout,yomiyasu-lint}` | `agent/common/bin/*`, `agent/orca/setup` |
+| `~/.local/bin/{agent-test,bump-tag,cd4a,codex-worker,dev-worker,knowledge-guard,orca-agents-setup,with-timeout}` | `agent/common/bin/*`, `agent/orca/setup` |
 
 次の設定は machine-local なコピーとして配置する。
 
@@ -86,7 +86,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 | 専門領域（必要時のみ遅延読込） | [debugging](common/skills/debugging/SKILL.md) | 証拠保全・再現・層切り分け・最小再現・根本修正 |
 | 専門領域（必要時のみ遅延読込） | [perf-optimize](common/skills/perf-optimize/SKILL.md) | `cd4a` / `--release` / `EXPLAIN QUERY PLAN` による前後同条件計測ベースの改善 |
 | 専門領域（必要時のみ遅延読込） | [chrome-devtools](common/skills/chrome-devtools/SKILL.md) | `cd4a` CLI による対話的 DOM・CSS・a11y・性能・Heap snapshot 調査 |
-| 専門領域（必要時のみ遅延読込） | [visitor-docs](common/skills/visitor-docs/SKILL.md) | 訪問者向け `README.md` の整備と `yomiyasu-lint` 確認 |
+| 専門領域（必要時のみ遅延読込） | [visitor-docs](common/skills/visitor-docs/SKILL.md) | 訪問者向け `README.md` の整備とリンク・実装整合の確認 |
 
 ## 実行環境・常駐サービス連携
 
@@ -99,10 +99,6 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 ## テスト確認（`agent-test`）
 
 Codex の `~/.codex/hooks.json`（PreToolUse / Stop）へ `agent-test hook` を登録し、未検証のままの直接 `git commit` や作業終了を防ぐ。この repo の検証は `agent-test run -- ./bin/check` で実行する。親は同じ worktree で `agent-test verify -- ./bin/check` を実行すると、直近の成功記録と内容・実行ディレクトリ・引数の一致を照合できる。`verify` は検証コマンドを実行せず、記録も更新しない。`run` は毎回実行する。環境と外部依存、実物の結果は [deliver](common/skills/deliver/SKILL.md) §4 に従って別途確認する。中断時は `agent-test pause`、統合済み worktree を削除する直前は `agent-test finish` を使う。
-
-## Markdown lint（`yomiyasu-lint`）
-
-編集後 hook（`common/bin/yomiyasu-lint-markdown`）が変更された `.md` に `yomiyasu-lint --json` を実行し、Codex の `PostToolUse.additionalContext` へ返す。shell や MCP 経由で編集した場合は担当者が直接 `yomiyasu-lint <file>` を実行する。隔離検証は `python3 -B test/markdown-edit-hook.py` と `python3 -B test/yomiyasu-lint.py`。
 
 ## 新しい agent tool を足す
 
