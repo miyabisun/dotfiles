@@ -5,7 +5,7 @@ description: semver bump・commit・tag・pushとRelease CI・成果物確認(au
 
 # bump-tag
 
-リリース対象製品(`$KNOWLEDGE_REPO/rules/release-and-ci.md`)で最終検収承認後または明示release依頼時に親/主担当が実行(実装サブエージェント単独禁止)。
+リリース対象製品(`$KNOWLEDGE_REPO/rules/release-and-ci.md`)で統合・push後(保留明示除く)または明示release依頼時に親/主担当が実行(実装サブエージェント単独禁止)。
 
 ## 1. 水準判定
 

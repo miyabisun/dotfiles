@@ -1,6 +1,6 @@
 ---
 name: task-work
-description: 開発依頼・Epic・ready消化を2ゲートとローカルLLM事実監査で完走する。
+description: 開発依頼・Epic・ready消化を入口ゲート・ローカルLLM事実監査・リリース完走で進める。
 ---
 
 # task-work
@@ -36,11 +36,12 @@ knowledge-guard --mode readonly --ro-dir "$HOME/projects" --ro-dir <worktree> --
 
 不合格は同worktree修正(環境不足は親授権内解消、製品判断は人間、同一欠陥2回連続は保全し`blocked`)。
 
-## 検収と配達
+## 配達と完了報告
 
-独立単位ごとにmerge・push・`bump-tag`直前で差分要約と実物証跡を提示しGO待ち(依存先行分は先検収)。承認後:
+監査合格後はリリース前で止めず(保留明示時のみ停止、依存先行分は先に公開・配備してから後続へ進む):
 
 1. `拘束Astra`/`OpenCode`は親が`task/<id>`へcommit。[git](../git/SKILL.md)で直列ff統合・push。
-2. 対象repoまとめ[bump-tag](../bump-tag/SKILL.md)(既定`patch`)、CI・配備・実機確認後`task_append(..., status="done", expected_status="wip")`(未確認は成功としない)。
+2. 対象repoを[bump-tag](../bump-tag/SKILL.md)(既定`patch`)で公開し、CI・本番配備・実機確認後`task_append(..., status="done", expected_status="wip")`(未確認は成功としない)。
 3. [knowledge-deposit](../knowledge-deposit/SKILL.md)検討、`/tmp`・Herdr片付け。
-4. `epic_remaining == 0`は`epic_get`再確認し未切り出し無なら[epic](../epic/SKILL.md)`status="review"`最終検収(子承認で自動完了しない)。`source_idea`完了時は元[idea](../idea/SKILL.md)点検。
+4. `epic_remaining == 0`は`epic_get`再確認し未切り出し無なら[epic](../epic/SKILL.md)`status="review"`最終検収へ移す。`source_idea`完了時は元[idea](../idea/SKILL.md)点検。
+5. 人間への報告は長文を避け、**何が変わったか(要点)** と **閲覧・確認先URL(CLI等は確認先)** を簡潔にまとめて提示する。

@@ -13,7 +13,7 @@ knowledge適用外([knowledge-deposit](../knowledge-deposit/SKILL.md)陳情)。
 - **同期/保護**: 変更前に状態確認・`git fetch origin`。他者未commit変更と未送信commit保護。
 - **検証後commit**: [deliver](../deliver/SKILL.md) §3通過後のみcommit(後編集は再検証)。
 - **メッセージ**: **英語1行**(Conventional Commits、50-72字、本文なし)。
-- **統合/push**: 最終検収承認後(事前明示授権除く)に実行。
+- **統合/push**: 親一次検品と`opencode2`統合前事実監査の合格後に親が実行(保留明示時は停止)。
 
 ## rebase
 

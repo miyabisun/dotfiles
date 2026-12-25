@@ -31,12 +31,12 @@ agent/
 
 ## 開発スキル構成と品質フロー
 
-[task-work](common/skills/task-work/SKILL.md)が**2ゲート**(最初=`draft`仕様承認/最後=統合前検収)で統括し、実装・検証は[deliver](common/skills/deliver/SKILL.md)に従う。起票前(`draft`登録・提示前)と統合前(親一次検品後)の両方で`knowledge-guard --mode readonly`配下の`opencode2 --standalone run --auto --archived`(`brain`ローカルLLM)事実監査を行う。
+[task-work](common/skills/task-work/SKILL.md)が**入口ゲート(`draft`仕様承認)＋統合前監査→リリース・配備完走**で統括し、実装・検証は[deliver](common/skills/deliver/SKILL.md)に従う。起票前(`draft`登録・提示前)と統合前(親一次検品後)の両方で`knowledge-guard --mode readonly`配下の`opencode2 --standalone run --auto --archived`(`brain`ローカルLLM)事実監査を行い、合格後は配備まで完走して変更要点と確認先URLだけを簡潔に報告する。
 
 |分類|スキル|役割|
 |---|---|---|
 |中核|[deliver](common/skills/deliver/SKILL.md)/[git](common/skills/git/SKILL.md)/[bump-tag](common/skills/bump-tag/SKILL.md)|実装検証・Red Flags / 1行英語Commit・ff統合 / SemVer・CI|
-|運用|[idea](common/skills/idea/SKILL.md)/[epic](common/skills/epic/SKILL.md)/[task-creator](common/skills/task-creator/SKILL.md)/[task-work](common/skills/task-work/SKILL.md)/[herdr-pane](common/skills/herdr-pane/SKILL.md)|案整理/計画・検収/4項目`draft`・起票事実監査/2ゲート実行・統合前監査/pane名|
+|運用|[idea](common/skills/idea/SKILL.md)/[epic](common/skills/epic/SKILL.md)/[task-creator](common/skills/task-creator/SKILL.md)/[task-work](common/skills/task-work/SKILL.md)/[herdr-pane](common/skills/herdr-pane/SKILL.md)|案整理/計画・検収/4項目`draft`・起票事実監査/入口承認・統合前監査・配備完走/pane名|
 |UI|[design-context](common/skills/design-context/SKILL.md)/[frontend-design](common/skills/frontend-design/SKILL.md)/[desktop-ui](common/skills/desktop-ui/SKILL.md)/[android-ui](common/skills/android-ui/SKILL.md)|契約・§4 Red Flags/Web 3層/GPUI二層/Android実測|
 |専門|[chrome-devtools](common/skills/chrome-devtools/SKILL.md)/[visitor-docs](common/skills/visitor-docs/SKILL.md)|`cd4a`対話調査/訪問者向け`README.md`|
 

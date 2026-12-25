@@ -19,7 +19,7 @@ description: 大目標・複数project計画のEpic登録・子切り出し・�
 
 ## 最終検収
 
-`epic_get(id)`で全子`done`(`progress.remaining == 0`)・未切り出し無を確認後、`epic_append(id, text=..., status="review")`で最終検収依頼(子統合承認はEpic完了承認を兼ねない)。
+`epic_get(id)`で全子`done`(`progress.remaining == 0`)・未切り出し無を確認後、`epic_append(id, text=..., status="review")`で変更要点と確認先URLをまとめて最終検収依頼する。
 
 - **承認**: `status="done"`＋同ターン`source_idea`点検
 - **差し戻し**: `status="open"`後追加切り出し

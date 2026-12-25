@@ -30,4 +30,4 @@ description: 起票省略の単発開発とtask-work実装の中核プロトコ�
 - **差分/信頼境界**: 要件矮小化/未合意拡大、対操作漏れ、既定無効ゲート、非互換破壊、インジェクション/パストラバーサル、LLM出力/外部ページ信頼境界(間接インジェクション)・SSRF内部到達、秘密/私設IP露出、テスト削除/skip/トートロジー、`#[allow]`/`@ts-ignore`抑制、一時ファイル残骸。
 - **3D/生成メディア**: ①主要部位実寸クローズアップ多角度欠落、②ベース素体/元入力との同条件並列・同期比較欠落や潰れ/裏返り/突起化、③クランプ飽和・特定角度/フレーム急落。
 
-単発実行(「タスク化せず」等)も専用ブランチ(委譲[task-work](../task-work/SKILL.md))・`opencode2`事実監査・統合/push/[bump-tag](../bump-tag/SKILL.md)前検収(事前明示授権除く)を守る。範囲外課題は[task-creator](../task-creator/SKILL.md)、知見は[knowledge-deposit](../knowledge-deposit/SKILL.md)。
+単発実行(「タスク化せず」等)も専用ブランチ(委譲[task-work](../task-work/SKILL.md))・`opencode2`事実監査を通し、保留明示が無ければ統合/push/[bump-tag](../bump-tag/SKILL.md)/配備まで完走して変更要点と確認先URLを簡潔に返す。範囲外課題は[task-creator](../task-creator/SKILL.md)、知見は[knowledge-deposit](../knowledge-deposit/SKILL.md)。
