@@ -1,6 +1,6 @@
 ---
 name: task-creator
-description: 実コード根拠の4項目仕様でtask-serverへ登録・更新する。
+description: 実コード根拠の4項目仕様を起票事実監査しtask-serverへ登録・更新する。
 ---
 
 # task-creator
@@ -16,6 +16,23 @@ description: 実コード根拠の4項目仕様でtask-serverへ登録・更新�
 2. **変更内容**: 目的・要求と担当案を分けた期待結果
 3. **非対象**: 触らない境界・維持挙動
 4. **検証と実物証跡**: 検証コマンド・合否基準・実物
+
+## 起票事実監査
+
+4項目仕様を作成(または大幅変更)したら、登録・人間への`draft`提示前に**起票事実監査**(既定`brain/brain`ローカルLLM)を実行する:
+
+```bash
+knowledge-guard --mode readonly --ro-dir "$HOME/projects" -- \
+  opencode2 --standalone run --auto --archived -- "<元発言・対象repo・MEMORY.mdと起票案の照合指示>"
+```
+
+1件でも該当すれば`FAIL`とし、実コードと元発言に合わせて修正してから登録・提示する:
+
+- 元発言にない機能・UI・フラグ・保存先の無断追加、または要求の縮小・すり替え
+- 変更箇所のパス・関数・現行挙動と実コードの不一致、または具体パス・現行根拠の無い抽象文
+- `$KNOWLEDGE_REPO/MEMORY.md`違反(既定無効ゲート、`localStorage`擬似復元等)、または検証コマンド・実物証跡の不整合
+
+`brain`到達不能時はブロックせず親自身の一次照合＋未実施明記へフォールバックする。
 
 ## MCP
 
