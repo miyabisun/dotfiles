@@ -12,9 +12,9 @@ agent/
 │   ├── hooks/ + hooks.json
 │   ├── config.toml
 │   └── ergo.config.toml  # Bedrock profile (`codex -p ergo` / `ergo`)
-└── orca/            # Dedicated HOME setup for headless Orca (Codex + Antigravity)
+└── orca/            # Cross-OS Orca bridge workflow & dedicated HOME setup (Codex + Antigravity)
     ├── setup        # Idempotent installer & status check (`orca-agents-setup`)
-    └── README.md    # Modes, permissions, auth/re-auth procedures
+    └── README.md    # Role split with Herdr/agent-talk, --environment workflow, auth setup
 ```
 
 `bin/install` が張る symlink（既存ファイルへの影響は[導入案内](../README.md)を参照）。
@@ -92,7 +92,7 @@ MCP サーバーの一覧と各エージェント（`~/.gemini/config/mcp_config
 
 [report](common/skills/report/SKILL.md) は調査や検証の結果をスマホで読める Markdown にまとめ、Report Server で共有する。設定や測定値は YAML、図を含む資料は単独の HTML にできる。
 
-完了通知は `~/.local/bin/emit-turn-end.sh` が担い、同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon である `agent-talk`（配備は `miyabisun/home-server` の `systemd/agent-talk/`）の受信処理は [agent-talk](common/skills/agent-talk/SKILL.md) が扱う。
+完了通知は `~/.local/bin/emit-turn-end.sh` が担い、同じ Herdr workspace 内の他エージェントが idle に落ち着いたときだけ `MOCA_URL` へ通知する（Codex は `notify-turn-end.sh` で subagent の通知を抑止する）。ブラウザから Herdr 内 pane へメッセージを送る HTTP daemon である `agent-talk`（配備は `miyabisun/home-server` の `systemd/agent-talk/`）の受信処理は [agent-talk](common/skills/agent-talk/SKILL.md) が扱う。普段の開発・タスク消化・モバイル応答は Herdr と `agent-talk` を主環境として維持し、Mac（`brain`）や Windows（`miyabi-gaming`）との横断操作・確認の橋渡しに Orca（`orca-ide`）を併用する。役割分担・`--environment` の実践手順・専用 HOME 設定は [agent/orca/README.md](orca/README.md) に集約する（サーバー常駐・ペアリング・個別失効は `miyabisun/home-server` の `docs/orca-ide.md` を参照）。
 
 `studio` は RTX 5060 Ti（ComfyUI・`video-desk`）と RTX 3060（`moca-studio` 等）の 2 枚構成で稼働する。`video-desk` 待機列の停止・再開は [video-desk-queue](common/skills/video-desk-queue/SKILL.md)、ユーザーへ渡す完成動画・画像の配備は [depot](common/skills/depot/SKILL.md) で扱う。
 
