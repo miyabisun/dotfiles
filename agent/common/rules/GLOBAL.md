@@ -30,6 +30,6 @@
 
 ## 記憶・設計・テスト
 
-- **記憶**: 開始時/repo切替時に`$KNOWLEDGE_REPO/MEMORY.md`必読、関係`rules/`・`projects/<repo>.md`のみ開く。現行コード・指示優先。全AI読取専用(編集/削除/commit/push/代行禁止)。知見は主担当のみ`knowledge-deposit`で`draft`陳情。
+- **記憶**: 開始時/repo切替時に`$KNOWLEDGE_REPO/MEMORY.md`必読、関係`rules/`・`projects/<repo>.md`のみ開く。現行コード・指示優先。無断編集禁止(worker/監査は`knowledge-guard`読取専用)。知見は主担当のみ`knowledge-deposit`で一言一句の`draft`陳情とし、`ready`陳情は`opencode2`担当で速やかに採用・push完走する。
 - **設計**: Unix哲学(単責務/組合せ/簡潔)・DRY(重複を1所有者へ集約)。
 - **テスト**: 観測可能な挙動を保証。純粋関数分離しTDD。Markdown散文grep・不可逆副作用字面・依存受入・トートロジー禁止。Web 3層は`frontend-design`と`$KNOWLEDGE_REPO/rules/web-e2e-testing.md`。

@@ -81,6 +81,7 @@ class KnowledgeGuardTests(unittest.TestCase):
             SSH_AUTH_SOCK=str(self.sock_path),
             SSH_AGENT_PID="99999",
         )
+        self.env.pop("KNOWLEDGE_GUARD_MODE", None)
 
     def run_guard(self, guard_args, cmd, env=None):
         return subprocess.run(
@@ -90,44 +91,129 @@ class KnowledgeGuardTests(unittest.TestCase):
             env=self.env if env is None else env,
         )
 
-    def test_interactive_agents_protect_knowledge_and_preserve_other_work(self):
+    def test_exports_prepends_local_bin_without_wrapping_interactive_agents(self):
         fake_bin = self.fake_home / ".local/bin"
         fake_bin.mkdir(parents=True)
-        (fake_bin / "knowledge-guard").symlink_to(GUARD)
+        guard_canary = self.worktree / "guard-invoked"
+        canary_bin = fake_bin / "knowledge-guard"
+        canary_bin.write_text(f"#!/bin/sh\ntouch {str(guard_canary)!r}\nexit 99\n")
+        canary_bin.chmod(0o755)
         for shell, flags, agent in (("bash", ["--norc", "-i"], "agy"), ("zsh", ["-fi"], "codex")):
             with self.subTest(shell=shell, agent=agent):
                 program = fake_bin / agent
                 program.write_text("""#!/usr/bin/env python3
-import errno, os, pathlib, subprocess, sys
-try:
-    (pathlib.Path(sys.argv[1]) / "blocked.md").write_text("no")
-except OSError as exc:
-    assert exc.errno == errno.EROFS
-else:
-    raise AssertionError("agent could write knowledge")
-assert os.environ["KNOWLEDGE_REPO"] == sys.argv[1]
-if len(sys.argv) == 2:
-    # Nested worker uses the same write probe but cannot access parent credentials.
-    assert "SSH_AUTH_SOCK" not in os.environ
-    assert not (pathlib.Path.home() / ".ssh/id_ed25519").exists()
-else:
-    assert pathlib.Path(os.environ["SSH_AUTH_SOCK"]).is_socket()
-    subprocess.run(["knowledge-guard", "--mode", "readonly", "--", sys.argv[0], sys.argv[1]], check=True)
-    pathlib.Path(sys.argv[2]).write_text(sys.argv[3])
+import os, pathlib, sys
+assert "KNOWLEDGE_GUARD_MODE" not in os.environ
+assert str(pathlib.Path.home() / ".local/bin") in os.environ["PATH"].split(":")
+assert pathlib.Path(os.environ["SSH_AUTH_SOCK"]).is_socket()
+assert (pathlib.Path(sys.argv[1]) / "MEMORY.md").read_text() == "# MEMORY\\n"
+pathlib.Path(sys.argv[2]).write_text(sys.argv[3])
 """)
                 program.chmod(0o755)
                 env = dict(self.env, PATH="/usr/bin:/bin", HISTFILE="/dev/null")
-                if shell == "bash":
-                    del env["KNOWLEDGE_REPO"]
                 marker = self.worktree / agent
+                script = (
+                    f'. "{EXPORTS}"\n'
+                    f'if alias agy >/dev/null 2>&1 || alias codex >/dev/null 2>&1; then exit 91; fi\n'
+                    f'case ":$PATH:" in *":{fake_bin}:"*) ;; *) exit 92 ;; esac\n'
+                    f'{agent} "{self.knowledge}" "{marker}" "two words"\n'
+                    f'exit $?\n'
+                )
                 run = subprocess.run(
                     [shell, *flags], env=env, text=True, capture_output=True,
                     start_new_session=True,
-                    input=f'. "{EXPORTS}"\n{agent} "{self.knowledge}" "{marker}" "two words"\nexit $?\n',
+                    input=script,
                 )
-                self.assertEqual(run.returncode, 0, run.stderr)
+                self.assertEqual(run.returncode, 0, f"rc={run.returncode} stderr={run.stderr}")
                 self.assertEqual(marker.read_text(), "two words")
-                self.assertFalse((self.knowledge / "blocked.md").exists())
+                self.assertFalse(guard_canary.exists())
+
+    def test_interactive_flag_rejected_before_command_runs(self):
+        fake_bin = self.root / "interactive-bin"
+        fake_bin.mkdir()
+        for name in ("agy", "codex"):
+            marker = self.worktree / f"interactive-{name}"
+            stub = fake_bin / name
+            stub.write_text(f"#!/bin/sh\ntouch {str(marker)!r}\n")
+            stub.chmod(0o755)
+        touch_marker = self.worktree / "interactive-touch"
+        env = dict(self.env, PATH=f"{fake_bin}:{self.env['PATH']}")
+        for cmd, marker in (
+            (["agy"], self.worktree / "interactive-agy"),
+            (["codex"], self.worktree / "interactive-codex"),
+            (["touch", str(touch_marker)], touch_marker),
+        ):
+            with self.subTest(cmd=cmd[0]):
+                run = self.run_guard(["--interactive"], cmd, env=env)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertFalse(marker.exists())
+
+    def test_external_knowledge_worktree_editable_while_main_repo_and_credentials_isolated(self):
+        age_dir = self.fake_home / ".config/age"
+        age_dir.mkdir(parents=True)
+        (age_dir / "keys.txt").write_text("AGE-SECRET-KEY-TEST\n")
+        secrets_repo = self.projects / "household/secrets"
+        secrets_repo.mkdir(parents=True)
+        (secrets_repo / "token.age").write_text("ENCRYPTED-BLOB\n")
+        dot_secrets = self.fake_home / ".config/.secrets"
+        dot_secrets.parent.mkdir(parents=True, exist_ok=True)
+        dot_secrets.write_text("export SECRET_TOKEN='1'\n")
+
+        ext_wt = self.root / "knowledge-apply-wt"
+        subprocess.run(
+            ["git", "-C", str(self.knowledge), "worktree", "add", "-q", "-b", "task/apply", str(ext_wt)],
+            check=True,
+        )
+
+        probe = f"""
+import errno, os, pathlib
+
+k = pathlib.Path({str(self.knowledge)!r})
+ext = pathlib.Path({str(ext_wt)!r})
+other = pathlib.Path({str(self.other_repo)!r})
+
+# Reading and editing Markdown in the external knowledge worktree succeeds.
+assert (ext / "MEMORY.md").read_text() == "# MEMORY\\n"
+(ext / "MEMORY.md").write_text("# MEMORY\\n\\n- Adopted proposal.\\n")
+assert "Adopted proposal." in (ext / "MEMORY.md").read_text()
+
+# Main KNOWLEDGE_REPO (working tree and .git) and sibling repos remain EROFS.
+assert (k / "MEMORY.md").read_text() == "# MEMORY\\n"
+for label, target in (
+    ("knowledge-body", k / "MEMORY.md"),
+    ("knowledge-git", k / ".git/tamper"),
+    ("other-repo", other / "keep.txt"),
+):
+    try:
+        target.write_text("blocked")
+    except OSError as exc:
+        assert exc.errno == errno.EROFS, (label, exc)
+    else:
+        raise AssertionError(f"write unexpectedly succeeded: {{label}}")
+
+# SSH, age, and secrets credentials remain isolated.
+assert "SSH_AUTH_SOCK" not in os.environ
+assert not (pathlib.Path.home() / ".ssh/id_ed25519").exists()
+assert not (pathlib.Path.home() / ".config/age/keys.txt").exists()
+assert not (pathlib.Path({str(secrets_repo / 'token.age')!r})).exists()
+try:
+    dot_content = pathlib.Path({str(dot_secrets)!r}).read_text()
+except PermissionError:
+    dot_content = ""
+assert dot_content == ""
+print("EXTERNAL_WT_OK")
+"""
+        run = self.run_guard(
+            ["--mode", "readonly", "--ro-dir", str(self.projects), "--rw-dir", str(ext_wt)],
+            ["python3", "-c", probe],
+        )
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertIn("EXTERNAL_WT_OK", run.stdout)
+        self.assertEqual((self.knowledge / "MEMORY.md").read_text(), "# MEMORY\n")
+        self.assertIn("Adopted proposal.", (ext_wt / "MEMORY.md").read_text())
+        diff = git(ext_wt, "diff", "--", "MEMORY.md")
+        self.assertEqual(diff.returncode, 0, diff.stderr)
+        self.assertIn("+ - Adopted proposal.", diff.stdout.replace("+-", "+ -"))
 
     def test_readonly_allows_reads_worktree_image_and_loopback_while_blocking_writes(self):
         probe = f"""

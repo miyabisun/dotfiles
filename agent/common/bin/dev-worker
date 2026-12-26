@@ -355,8 +355,7 @@ def build_opencode2_command(effort: str, prompt_args: list[str]) -> list[str]:
     cmd.append("--")
     cmd.extend(prompt_args)
 
-    # Always run under non-interactive knowledge-guard even if the parent set
-    # KNOWLEDGE_GUARD_MODE=readonly (e.g. via --interactive with host credentials).
+    # Always wrap with knowledge-guard even if KNOWLEDGE_GUARD_MODE is already set.
     guard = shutil.which("knowledge-guard")
     if not guard:
         sibling = Path(__file__).resolve().with_name("knowledge-guard")

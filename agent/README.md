@@ -20,8 +20,8 @@ agent/
 
 ## 記憶・保護・委譲
 
-- **記憶**: `$KNOWLEDGE_REPO/MEMORY.md`は全AI読取専用。知見は[knowledge-deposit](common/skills/knowledge-deposit/SKILL.md)で`miyabisun/knowledge`の`draft`へ陳情。
-- **保護(`knowledge-guard`)**: Linuxで`bwrap`によりknowledge読取専用化。対話は`--interactive`、worker/監査時はSSH/age/secrets/トークンも隔離。
+- **記憶**: `$KNOWLEDGE_REPO`は通常作業での無断編集禁止。知見は[knowledge-deposit](common/skills/knowledge-deposit/SKILL.md)で`miyabisun/knowledge`へ一言一句の`draft`陳情とし、`ready`陳情は`opencode2`担当で速やかに採用・push完走する。
+- **保護(`knowledge-guard`)**: worker・事実監査・`opencode2`適用実行時にLinux `bwrap`で`$KNOWLEDGE_REPO`を読取専用化し、SSH/age/secrets/トークン資格情報を隔離する。
 - **設定(`dev-worker`)**: `${XDG_CONFIG_HOME:-$HOME/.config}/dev-worker`で`model`/`effort`/`session`(既定`neon`/`medium`/`task-worker`、`opencode2`既定`default`)管理。`models`/`effort`/`session`/`set`/`run-opencode2`/`herdr-open`/`herdr-close`を提供。
 - **委譲**: Herdrは[herdr-worker](common/skills/herdr-worker/SKILL.md)、worktree限定Astraは`codex-worker`(既定`gpt-6.3-astra`/`medium`、`--read-only`/`--image`/`--allow-mcp`/`--offline`)。
 

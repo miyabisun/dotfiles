@@ -5,7 +5,7 @@ description: git同期・commit・push・worktree・rebase・fast-forward統合�
 
 # git
 
-knowledge適用外([knowledge-deposit](../knowledge-deposit/SKILL.md)陳情)。
+knowledgeはready陳情の採用統合のみ適用([knowledge-deposit](../knowledge-deposit/SKILL.md))。
 
 ## 基本とコミット規約
 

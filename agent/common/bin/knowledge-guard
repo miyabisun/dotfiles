@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Run a command with knowledge repositories mounted read-only by bubblewrap.
 
-Protect the explicit and environment paths, including symlink targets and
-worktree gitdirs. Non-interactive workers also run without host credentials.
+Protect explicit, environment, and default knowledge paths, including symlink
+targets and worktree gitdirs, while isolating host credentials.
 """
 import argparse
 import os
@@ -215,7 +215,6 @@ def build_bwrap_command(
     isolated_files: list[Path],
     command: list[str],
     set_knowledge_env: Path | None = None,
-    interactive: bool = False,
 ) -> list[str]:
     argv = [bwrap, "--die-with-parent", "--dev-bind", "/", "/"]
     for ro_dir in ro_dirs:
@@ -229,10 +228,9 @@ def build_bwrap_command(
         argv.extend(["--tmpfs", str(isolated_dir)])
     for isolated_file in isolated_files:
         argv.extend(["--ro-bind", "/dev/null", str(isolated_file)])
-    if not interactive:
-        for env_name in UNSET_ENV_VARS:
-            argv.extend(["--unsetenv", env_name])
-        argv.extend(["--setenv", "GIT_TERMINAL_PROMPT", "0"])
+    for env_name in UNSET_ENV_VARS:
+        argv.extend(["--unsetenv", env_name])
+    argv.extend(["--setenv", "GIT_TERMINAL_PROMPT", "0"])
     argv.extend(["--setenv", "KNOWLEDGE_GUARD_MODE", "readonly"])
     if set_knowledge_env is not None:
         argv.extend(["--setenv", "KNOWLEDGE_REPO", str(set_knowledge_env)])
@@ -248,10 +246,6 @@ class Parser(argparse.ArgumentParser):
 
 def main() -> int:
     parser = Parser(description=__doc__)
-    parser.add_argument(
-        "--interactive", action="store_true",
-        help="Launch agy or codex with read-only knowledge and normal credentials for other work",
-    )
     parser.add_argument(
         "--mode",
         choices=("readonly",),
@@ -288,16 +282,12 @@ def main() -> int:
         command = command[1:]
     if not command:
         parser.error("command is required")
-    if args.interactive and command[0] not in ("agy", "codex"):
-        parser.error("--interactive requires agy or codex")
 
     raw_knowledge = (
         str(args.knowledge_repo)
         if args.knowledge_repo is not None
         else os.environ.get("KNOWLEDGE_REPO", "").strip()
     )
-    if not raw_knowledge and args.interactive:
-        raw_knowledge = str(Path.home() / "projects/household/knowledge")
     if not raw_knowledge:
         parser.error("KNOWLEDGE_REPO is not set")
     knowledge_candidate = Path(raw_knowledge).expanduser()
@@ -330,8 +320,8 @@ def main() -> int:
         print("knowledge-guard: bwrap not found", file=sys.stderr)
         return 127
 
-    isolated_dirs, isolated_files = ([], []) if args.interactive else collect_credential_isolation()
-    set_knowledge_env = primary_knowledge if args.knowledge_repo is not None or args.interactive else None
+    isolated_dirs, isolated_files = collect_credential_isolation()
+    set_knowledge_env = primary_knowledge if args.knowledge_repo is not None else None
     bwrap_cmd = build_bwrap_command(
         bwrap=bwrap,
         ro_dirs=ro_dirs,
@@ -341,7 +331,6 @@ def main() -> int:
         isolated_files=isolated_files,
         command=command,
         set_knowledge_env=set_knowledge_env,
-        interactive=args.interactive,
     )
     try:
         os.execvp(bwrap, bwrap_cmd)

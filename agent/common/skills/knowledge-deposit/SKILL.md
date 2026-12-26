@@ -1,36 +1,45 @@
 ---
 name: knowledge-deposit
 description: >-
-  仕事の完了時に共有メモリへ残す候補を選び、task-server の knowledge プロジェクトへ人間の検討用に陳情する。
-  knowledge の変更依頼や陳情の検討にも使う。AI は knowledge を直接更新しない。
+  共有メモリ(knowledge)への一言一句draft陳情と、承認済みready陳情のopencode2即時採用・push完走を扱う。
 ---
 
-# knowledge への陳情
+# knowledge-deposit
 
-## 誰が判断するか
+## 1. 役割と無断更新禁止
 
-knowledge は全 AI に対して読み取り専用。既存の記録指示や承認済みの提案にもこの規則を適用する。人間は Neon や Astra と候補を読み、採否を決めて自分で反映する。AI は検討材料の提示までを担い、別の checkout、他ホスト、API、他の担当などを通じた書き込みも行わない。
+通常作業でAIは`$KNOWLEDGE_REPO`を直接更新しない(worker・事実監査は`knowledge-guard --mode readonly`で保護)。完了時に次回調査を省ける事実・訂正・削除がある場合のみ、主担当が一次資料・実測と現行記述を照合し、`task_search(project="miyabisun/knowledge", status="all", query=...)`と`task_get`で重複確認して`draft`陳情する(候補がなければ何もしない)。
 
-## 残す価値を確かめる
+- **対象**: 継続方針、再現できる環境制約、コード外の物理実測、バージョン・用途・根拠・履行条件付きライセンス判断。
+- **除外**: 作業日記、完了報告、逐語引用、未検証推測、今回限りの回避策、コードやスキルの複写。
+- 既存`draft`への新事実は`task_append`で補う。元タスクは採否待ちにせず陳情IDを完了報告に添える(陳情検討からの再帰起票・`draft`の自動昇格は禁止)。
 
-仕事の完了時に、次回の判断や調査を省ける新しい事実・訂正・削除があるかを確認する。ワーカーと検品者は候補と根拠を主担当に返す。主担当は単発依頼でもタスクでも、一次資料や実測と現行の記述を照合する。候補がなければ何もしない。
+## 2. 一言一句レベルの陳情記述と事前lint
 
-- 候補は人間が継続的に適用すると決めた方針、再現できる環境の制約、コードから分からない物理実測やライセンス条件などに絞る。
-- 例えばライセンスなら、対象バージョン・用途・根拠・利用可否と履行条件を示す。同じ条件での再調査を毎回義務付けない。
-- 作業日記、完了報告、逐語引用、未検証の推測、担当の好み、今回だけの回避策、コードやスキルで管理する内容の複写は除く。
+独立論点ごとに`project="miyabisun/knowledge"`, `status="draft"`, `tags=["knowledge-proposal"]`, `title="【陳情】対象と変更の要点"`で登録する(Epic・`depends_on`・一般4項目テンプレ・ToDo対象外)。本文は次の2節に分離する:
 
-## 人間に渡す
+1. **①適用仕様(転記対象)**:
+   - 対象パス: `MEMORY.md` / `rules/<topic>.md` / `projects/<repo>.md` / `README.md`
+   - 操作: `新規` / `追記` / `差し替え` / `削除`
+   - 既存内の置換対象または挿入アンカー原文(**一言一句**)
+   - そのまま転記する完成Markdownコードブロック(**一言一句**)
+2. **②根拠・出典・適用条件・元タスクID(転記対象外)**
 
-主担当は `task_search(project="miyabisun/knowledge", status="all", query=...)` と `task_get` で同じ論点と過去の判断を調べる。同じ根拠で再提出しない。検討中の同じ陳情に新事実があれば `task_append` で差分だけを補う。
+起票前に`/tmp`の一時コピーへ適用し、`$KNOWLEDGE_REPO/scripts/lint --enforce-scope --repo-root <tmp> <tmp>/<target>`(`README.md`は`--enforce-scope`無し)で指摘ゼロ(行数・バイト上限・空白・秘密情報・非公開IP/host・リンク切れ)を実測確認してから`draft`登録し一時コピーを削除する。
 
-新規なら独立して判断できる論点ごとに、次の例に沿って `task_create` する。実行元の Epic や依存関係には組み込まない。一般の起票テンプレート、自動実行、ToDo 登録は適用しない。
+## 3. `ready`陳情の`opencode2`即時採用
 
-```text
-project = "miyabisun/knowledge"
-status = "draft"
-tags = ["knowledge-proposal"]
-title = "【陳情】対象と変更の要点"
-body = 対象ファイルと追加・訂正・削除案、根拠と出典、適用条件と例外、残す理由、元タスク ID（あれば）
+人間が承認して`status="ready"`に上がった陳情は速やかに採用する(不採用は削除/取消し、採用済み未反映の放置状態は作らない)。採用の作業担当は**`opencode2`(`brain`ローカルLLM)固定**:
+
+1. 親が`task_append(..., expected_status="ready", status="wip")`し、`$KNOWLEDGE_REPO`を`git fetch origin`して専用worktree `/tmp/worktrees/task-<id>`(`-b task/<id> origin/main`)を作る。
+2. 次を実行して転記文面を適用する:
+
+```bash
+knowledge-guard --mode readonly --ro-dir "$HOME/projects" --rw-dir /tmp/worktrees/task-<id> -- \
+  opencode2 --standalone run --auto --archived -- \
+  "<対象パス・アンカーへ陳情①の転記コードブロックを一言一句そのまま適用し scripts/lint を通す指示>"
 ```
 
-元の仕事の完了は採否待ちにしない。陳情 ID を完了報告に添える。登録できなければ候補と理由を報告する。陳情の検討自体から陳情を再帰的に作らない。AI は陳情の昇格・着工・採否の記録・完了処理を自動で行わない。
+アンカー不一致・競合・`scripts/lint`失敗など一言一句のまま適用できない場合は勝手に改稿せず`blocked`で人間へ返す。
+
+3. 親が`git -C /tmp/worktrees/task-<id> diff`の転記文面との一言一句一致および`/tmp/worktrees/task-<id>/scripts/lint`(`README.md`以外は`--enforce-scope`、`--repo-root /tmp/worktrees/task-<id>`)通過を確認し、1行英語Conventional Commit→`$KNOWLEDGE_REPO` `main`へ`--ff-only`統合→`git push origin main:main`→worktree/branch片付け→`task_append(..., expected_status="wip", status="done")`まで完走する。

@@ -7,7 +7,7 @@ description: 開発依頼・Epic・ready消化を入口ゲート・ローカルL
 
 ## 除外と入口
 
-除外: `miyabisun/knowledge`/`knowledge-proposal`/knowledge書換/凍結/`game`(Windows専用)/人手(欠前提を別実装で補わない)。新規`draft`・Epic切り出し`draft`・未監査や仕様変更を伴う既存タスクは、人間提示・着手の前に[task-creator](../task-creator/SKILL.md)の`opencode2`起票事実監査を通す。
+除外: 未承認`draft`陳情(`miyabisun/knowledge`/`knowledge-proposal`)の自動昇格・通常作業でのknowledge無断書換・凍結・`game`(Windows専用)・人手(欠前提を別実装で補わない)。`miyabisun/knowledge`の`ready`陳情は[knowledge-deposit](../knowledge-deposit/SKILL.md)(`opencode2`担当)で速やかに採用完走する。新規`draft`・Epic切り出し`draft`・未監査や仕様変更を伴う既存タスクは、人間提示・着手の前に[task-creator](../task-creator/SKILL.md)の`opencode2`起票事実監査を通す。
 
 1. **新規**: [task-creator](../task-creator/SKILL.md)で4項目`draft`監査・提示→GO後同IDを`ready`→`wip`(大幅変更は再監査・再提示、無関係`ready`巻込禁止。「タスク化せず」のみ[deliver](../deliver/SKILL.md)直行)。
 2. **既存`ready`**: [herdr-pane](../herdr-pane/SKILL.md)→文脈→`cwd`で絞りID・仕様確認(未監査・仕様変更時は先監査、変更時は再提示)後着手(曖昧時は候補提示、再開時は`wip`・残存`task-*`worktree確認)。
