@@ -29,17 +29,4 @@ description: >-
 
 ## 3. `ready`陳情の`opencode2`即時採用
 
-人間が承認して`status="ready"`に上がった陳情は速やかに採用する(不採用は削除/取消し、採用済み未反映の放置状態は作らない)。採用の作業担当は**`opencode2`(`brain`ローカルLLM)固定**:
-
-1. 親が`task_append(..., expected_status="ready", status="wip")`し、`$KNOWLEDGE_REPO`を`git fetch origin`して専用worktree `/tmp/worktrees/task-<id>`(`-b task/<id> origin/main`)を作る。
-2. 次を実行して転記文面を適用する:
-
-```bash
-knowledge-guard --mode readonly --ro-dir "$HOME/projects" --rw-dir /tmp/worktrees/task-<id> -- \
-  opencode2 --standalone run --auto --archived -- \
-  "<対象パス・アンカーへ陳情①の転記コードブロックを一言一句そのまま適用し scripts/lint を通す指示>"
-```
-
-アンカー不一致・競合・`scripts/lint`失敗など一言一句のまま適用できない場合は勝手に改稿せず`blocked`で人間へ返す。
-
-3. 親が`git -C /tmp/worktrees/task-<id> diff`の転記文面との一言一句一致および`/tmp/worktrees/task-<id>/scripts/lint`(`README.md`以外は`--enforce-scope`、`--repo-root /tmp/worktrees/task-<id>`)通過を確認し、1行英語Conventional Commit→`$KNOWLEDGE_REPO` `main`へ`--ff-only`統合→`git push origin main:main`→worktree/branch片付け→`task_append(..., expected_status="wip", status="done")`まで完走する。
+人間が承認して`status="ready"`に上がった陳情は、`task-server`(60秒定期検出および`/mcp`の`knowledge_adopt`ツール)が`task-librarian`上の**`opencode2`(`brain`ローカルLLM)固定**(`knowledge-guard --mode readonly --ro-dir <projects> --rw-dir /tmp/worktrees/task-<id>`)で一言一句適用し、`scripts/lint`通過後に`$KNOWLEDGE_REPO`の`origin/main`へfast-forward pushして`status="done"`にする(不採用は削除/取消し、採用済み未反映の放置は作らない。アンカー不一致・競合・`scripts/lint`失敗時は勝手な改稿をせず`status="blocked"`へ移す)。人間の号令で明示実行するときは`task-server` MCPの`knowledge_adopt`(任意`id`, `dry_run`)を呼び出す。
