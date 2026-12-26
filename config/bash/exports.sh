@@ -25,6 +25,14 @@ _prepend_path() {
 [ -d "$HOME/go/bin" ]             && _prepend_path "$HOME/go/bin"
 [ -d "$HOME/.bun/bin" ]           && _prepend_path "$HOME/.bun/bin"
 
+# Android SDK (only on hosts where installed)
+if [ -d "$HOME/.local/share/android-sdk" ]; then
+  export ANDROID_HOME="$HOME/.local/share/android-sdk"
+  export ANDROID_SDK_ROOT="$HOME/.local/share/android-sdk"
+  [ -d "$ANDROID_HOME/cmdline-tools/latest/bin" ] && _prepend_path "$ANDROID_HOME/cmdline-tools/latest/bin"
+  [ -d "$ANDROID_HOME/platform-tools" ]           && _prepend_path "$ANDROID_HOME/platform-tools"
+fi
+
 # Homebrew keg-only formulas (resolves /opt/homebrew, /usr/local, /home/linuxbrew/.linuxbrew)
 if command -v brew >/dev/null 2>&1; then
   _keg_bin="$(brew --prefix rustup 2>/dev/null)/bin"
@@ -37,6 +45,11 @@ unset -f _prepend_path
 # --------------------------------------------------
 # Tool environment
 # --------------------------------------------------
+
+# Java
+if [ -z "${JAVA_HOME:-}" ] && [ -d "/usr/lib/jvm/java-17-openjdk" ]; then
+  export JAVA_HOME="/usr/lib/jvm/java-17-openjdk"
+fi
 
 # bun
 export BUN_INSTALL="$HOME/.bun"

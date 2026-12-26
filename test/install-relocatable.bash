@@ -259,27 +259,122 @@ if grep -qF "$repo_copy/config/zsh/init.zsh" "$home1/.bashrc"; then
   exit 1
 fi
 
-# exports.sh prepends ~/.local/bin (where sec and other helpers live) in both bash and zsh.
-bash_path="$(HOME="$home1" PATH="$run_path" \
-  bash -c ". \"$repo_copy/config/bash/exports.sh\"; printf %s \"\$PATH\"")"
-case ":$bash_path:" in
-  *":$home1/.local/bin:"*) ;;
-  *)
-    echo "exports.sh (bash) did not add ~/.local/bin to PATH" >&2
-    exit 1
-    ;;
-esac
+# exports.sh prepends ~/.local/bin (where sec and other helpers live) and
+# conditionally configures Android SDK / JAVA_HOME in both bash and zsh.
+count_path_entry() {
+  local path_value="$1" needle="$2"
+  printf '%s' "$path_value" | tr ':' '\n' | grep -cFx "$needle" || true
+}
+
+shells=(bash)
 if command -v zsh >/dev/null 2>&1; then
-  zsh_path="$(HOME="$home1" PATH="$run_path" \
-    zsh -c ". \"$repo_copy/config/bash/exports.sh\"; printf %s \"\$PATH\"")"
-  case ":$zsh_path:" in
+  shells+=(zsh)
+fi
+
+home_android="$test_root/home-android"
+mkdir -p \
+  "$home_android/.local/bin" \
+  "$home_android/.local/share/android-sdk/platform-tools" \
+  "$home_android/.local/share/android-sdk/cmdline-tools/latest/bin"
+
+home_android_partial="$test_root/home-android-partial"
+mkdir -p "$home_android_partial/.local/share/android-sdk/platform-tools"
+
+for shell_bin in "${shells[@]}"; do
+  # 1. Host without ~/.local/share/android-sdk: leave ANDROID_* unset and out of PATH.
+  no_sdk_out="$(env -i HOME="$home1" PATH="$run_path" \
+    EXPORTS_FILE="$repo_copy/config/bash/exports.sh" \
+    "$shell_bin" -c '. "$EXPORTS_FILE"; printf "%s\n%s\n%s\n%s\n" "${ANDROID_HOME-<unset>}" "${ANDROID_SDK_ROOT-<unset>}" "${JAVA_HOME-<unset>}" "$PATH"')"
+  {
+    IFS= read -r actual_android_home
+    IFS= read -r actual_sdk_root
+    IFS= read -r actual_java_home
+    IFS= read -r actual_path
+  } <<<"$no_sdk_out"
+
+  if [[ "$actual_android_home" != '<unset>' || "$actual_sdk_root" != '<unset>' ]]; then
+    echo "exports.sh ($shell_bin) must leave ANDROID_HOME/ANDROID_SDK_ROOT unset when SDK is absent" >&2
+    exit 1
+  fi
+  if [[ -d /usr/lib/jvm/java-17-openjdk ]]; then
+    if [[ "$actual_java_home" != '/usr/lib/jvm/java-17-openjdk' ]]; then
+      echo "exports.sh ($shell_bin) did not default JAVA_HOME to /usr/lib/jvm/java-17-openjdk" >&2
+      exit 1
+    fi
+  elif [[ "$actual_java_home" != '<unset>' ]]; then
+    echo "exports.sh ($shell_bin) must leave JAVA_HOME unset when java-17-openjdk is absent" >&2
+    exit 1
+  fi
+  case ":$actual_path:" in
     *":$home1/.local/bin:"*) ;;
     *)
-      echo "exports.sh (zsh) did not add ~/.local/bin to PATH" >&2
+      echo "exports.sh ($shell_bin) did not add ~/.local/bin to PATH" >&2
       exit 1
       ;;
   esac
-fi
+  case "$actual_path" in
+    *android-sdk*)
+      echo "exports.sh ($shell_bin) must not add android-sdk paths when SDK is absent" >&2
+      exit 1
+      ;;
+  esac
+
+  # 2. Host with ~/.local/share/android-sdk: export ANDROID_*, prepend SDK bins
+  #    without duplicates on re-sourcing, and preserve pre-existing JAVA_HOME.
+  sdk_root="$home_android/.local/share/android-sdk"
+  sdk_out="$(env -i HOME="$home_android" PATH="$run_path" JAVA_HOME="/custom/jdk-override" \
+    EXPORTS_FILE="$repo_copy/config/bash/exports.sh" \
+    "$shell_bin" -c 'set -u; . "$EXPORTS_FILE"; . "$EXPORTS_FILE"; printf "%s\n%s\n%s\n%s\n" "${ANDROID_HOME-<unset>}" "${ANDROID_SDK_ROOT-<unset>}" "${JAVA_HOME-<unset>}" "$PATH"')"
+  {
+    IFS= read -r actual_android_home
+    IFS= read -r actual_sdk_root
+    IFS= read -r actual_java_home
+    IFS= read -r actual_path
+  } <<<"$sdk_out"
+
+  if [[ "$actual_android_home" != "$sdk_root" ]]; then
+    echo "exports.sh ($shell_bin) ANDROID_HOME=$actual_android_home (want $sdk_root)" >&2
+    exit 1
+  fi
+  if [[ "$actual_sdk_root" != "$sdk_root" ]]; then
+    echo "exports.sh ($shell_bin) ANDROID_SDK_ROOT=$actual_sdk_root (want $sdk_root)" >&2
+    exit 1
+  fi
+  if [[ "$actual_java_home" != '/custom/jdk-override' ]]; then
+    echo "exports.sh ($shell_bin) did not preserve pre-existing JAVA_HOME ($actual_java_home)" >&2
+    exit 1
+  fi
+  case ":$actual_path:" in
+    *":$sdk_root/platform-tools:$sdk_root/cmdline-tools/latest/bin:"*":$run_path:"* | \
+    *":$sdk_root/platform-tools:"*":$sdk_root/cmdline-tools/latest/bin:"*":$run_path:"*) ;;
+    *)
+      echo "exports.sh ($shell_bin) did not prepend platform-tools before cmdline-tools/latest/bin: $actual_path" >&2
+      exit 1
+      ;;
+  esac
+  if [[ "$(count_path_entry "$actual_path" "$sdk_root/platform-tools")" -ne 1 ]]; then
+    echo "exports.sh ($shell_bin) duplicated platform-tools in PATH: $actual_path" >&2
+    exit 1
+  fi
+  if [[ "$(count_path_entry "$actual_path" "$sdk_root/cmdline-tools/latest/bin")" -ne 1 ]]; then
+    echo "exports.sh ($shell_bin) duplicated cmdline-tools/latest/bin in PATH: $actual_path" >&2
+    exit 1
+  fi
+
+  # 3. Partial SDK layout (only platform-tools present): do not add missing cmdline-tools.
+  partial_root="$home_android_partial/.local/share/android-sdk"
+  partial_path="$(env -i HOME="$home_android_partial" PATH="$run_path" \
+    EXPORTS_FILE="$repo_copy/config/bash/exports.sh" \
+    "$shell_bin" -c '. "$EXPORTS_FILE"; printf "%s" "$PATH"')"
+  if [[ "$(count_path_entry "$partial_path" "$partial_root/platform-tools")" -ne 1 ]]; then
+    echo "exports.sh ($shell_bin) did not add platform-tools for partial SDK: $partial_path" >&2
+    exit 1
+  fi
+  if [[ "$(count_path_entry "$partial_path" "$partial_root/cmdline-tools/latest/bin")" -ne 0 ]]; then
+    echo "exports.sh ($shell_bin) added missing cmdline-tools/latest/bin to PATH: $partial_path" >&2
+    exit 1
+  fi
+done
 
 # 2 回目の実行は状態を 1 bit も変えない (冪等)。
 snap1="$(snapshot_home "$home1")"
