@@ -23,9 +23,14 @@ description: 開発依頼・Epic・ready消化を入口ゲート・ローカルL
 |`拘束Astra`(`astra`)|`codex-worker <wt> --result /tmp/task-<id>/worker-result.json --add-dir /tmp/task-<id> --effort <effort>`(調査`--read-only`/画像`--image`/要時`--allow-mcp`/`--offline`)|親が`wip`・worktree・検証補完・commit・統合・worktree外最小操作|
 |`OpenCode`(`opencode2`)|worktreeで`dev-worker run-opencode2 --effort <effort> -- "<依頼>"`|親が`wip`・worktree・検証照合・commit・統合|
 
+全ルート共通契約(`Neon一括`/`拘束Astra`/`OpenCode`):
+
+- **範囲と停止**: 依頼に4項目に基づく編集許可パスを明示し範囲外編集を禁止。同一ビルド/テスト/ツール失敗2回で推測ループを打ち切り`status="blocked"`(`blocker`記入)で返す。
+- **結果出力**: `/tmp/task-<id>/worker-result.json`へ`codex-worker`同一7項目(`status`[`ready_for_review`|`blocked`], `summary`, `changed_files`, `commands_run`[`{command, exit_code, summary}`], `artifact_paths`, `unverified_or_risks`, `blocker`)を書き出し、会話返答は数行要約のみにする。
+
 ## 検品と事実監査
 
-親が元要求・4項目・`git status`/`diff`・`agent-test verify`・実物突合([deliver](../deliver/SKILL.md) §4 Red Flags、要約合格禁止)。統合前に事実監査(既定`brain/brain`、UI/3Dは`-f <image>`):
+親はまず`/tmp/task-<id>/worker-result.json`を確認し(未出力・途中停止時のみ会話返答/`agent read`へフォールバック)、元要求・4項目・`git status`/`diff`・`agent-test verify`・実物と突合する([deliver](../deliver/SKILL.md) §4 Red Flags、要約合格禁止)。統合前に事実監査(既定`brain/brain`、UI/3Dは`-f <image>`):
 
 ```bash
 knowledge-guard --mode readonly --ro-dir "$HOME/projects" --ro-dir <worktree> -- \
