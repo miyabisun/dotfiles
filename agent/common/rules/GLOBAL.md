@@ -14,6 +14,7 @@
 |bump/tag/Release CI|`bump-tag`|
 |Herdr pane/タブ名|`herdr-pane`|
 |人手ToDo|`todo`|
+|共有リンク取込|`link-inbox`|
 |ラベル印刷|`label-print`|
 |レポート|`report`|
 |動画/画像共有|`depot`|

@@ -42,6 +42,6 @@ agent/
 
 ## 常駐連携・テスト確認・追加
 
-- **連携**: [report](common/skills/report/SKILL.md)、`emit-turn-end.sh`、[agent-talk](common/skills/agent-talk/SKILL.md)、[agent/orca/README.md](orca/README.md)(Mac/Windows橋渡し・専用HOME)、[video-desk-queue](common/skills/video-desk-queue/SKILL.md)/[depot](common/skills/depot/SKILL.md)。
+- **連携**: [report](common/skills/report/SKILL.md)、`emit-turn-end.sh`、[agent-talk](common/skills/agent-talk/SKILL.md)、[link-inbox](common/skills/link-inbox/SKILL.md)、[agent/orca/README.md](orca/README.md)(Mac/Windows橋渡し・専用HOME)、[video-desk-queue](common/skills/video-desk-queue/SKILL.md)/[depot](common/skills/depot/SKILL.md)。
 - **テスト(`agent-test`)**: Codex `~/.codex/hooks.json`(PreToolUse/Stop)登録。`run -- ./bin/check`実行、引継`verify`、中断`pause`、削除前`finish`。実物・外部依存は[deliver](common/skills/deliver/SKILL.md) §3確認。
 - **新tool**: `agent/<tool>/`→共通`skills`/`GLOBAL.md`リンク→`local_config`+`config-merge`→`bin/install`/`bin/install-apps`/`test/`配線→`herdr-worker`/`dev-worker`名合わせ。
