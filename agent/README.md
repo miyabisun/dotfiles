@@ -38,7 +38,7 @@ agent/
 |中核|[deliver](common/skills/deliver/SKILL.md)/[git](common/skills/git/SKILL.md)/[bump-tag](common/skills/bump-tag/SKILL.md)|実装検証・Red Flags / 1行英語Commit・ff統合 / SemVer・CI|
 |運用|[idea](common/skills/idea/SKILL.md)/[epic](common/skills/epic/SKILL.md)/[task-creator](common/skills/task-creator/SKILL.md)/[task-work](common/skills/task-work/SKILL.md)/[herdr-pane](common/skills/herdr-pane/SKILL.md)|案整理/計画・検収/4項目`draft`・起票事実監査/入口承認・統合前監査・配備完走/pane名|
 |UI|[design-context](common/skills/design-context/SKILL.md)/[frontend-design](common/skills/frontend-design/SKILL.md)/[desktop-ui](common/skills/desktop-ui/SKILL.md)/[android-ui](common/skills/android-ui/SKILL.md)|契約・§4 Red Flags/Web 3層/GPUI二層/Android実測|
-|専門|[chrome-devtools](common/skills/chrome-devtools/SKILL.md)/[visitor-docs](common/skills/visitor-docs/SKILL.md)|`cd4a`対話調査/訪問者向け`README.md`|
+|専門|[chrome-devtools](common/skills/chrome-devtools/SKILL.md)/[visitor-docs](common/skills/visitor-docs/SKILL.md)/[human-mesh-contact](common/skills/human-mesh-contact/SKILL.md)|`cd4a`対話調査/訪問者向け`README.md`/人体3D接触・肉厚保全|
 
 ## 常駐連携・テスト確認・追加
 

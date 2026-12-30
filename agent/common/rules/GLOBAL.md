@@ -20,6 +20,7 @@
 |動画/画像共有|`depot`|
 |video-desk待機列|`video-desk-queue`|
 |agent-talk指示|`agent-talk`|
+|人体3D造形/修正/スキニング/検品|`human-mesh-contact`|
 
 ## 入口ゲートと完走配達
 
