@@ -56,7 +56,7 @@ with tempfile.TemporaryDirectory() as temp:
     assert not (home / '.local/bin/yomiyasu-lint').exists()
     assert not (home / '.local/bin/yomiyasu-lint').is_symlink()
     fresh_config = tomllib.loads((home / '.codex/config.toml').read_text())
-    assert fresh_config['model_reasoning_effort'] == 'medium'
+    assert fresh_config['model_reasoning_effort'] == 'high'
     assert fresh_config['model'] == 'gpt-6.3-astra'
     assert fresh_config['service_tier'] == 'default'
     assert fresh_config['features']['hooks'] is True

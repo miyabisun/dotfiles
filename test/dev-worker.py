@@ -128,13 +128,13 @@ os.execv(cmd[0], cmd)
     def test_xdg_paths_and_legacy_one_word_compat(self) -> None:
         res = self.run_cli("astra", xdg_config_home="relative/xdg")
         self.assertEqual(res.returncode, 0, res.stderr)
-        self.assertEqual(res.stdout, "model: astra\neffort: medium\nsession: task-worker\n")
+        self.assertEqual(res.stdout, "model: astra\neffort: high\nsession: task-worker\n")
         self.assertFalse((self.cwd / "relative/xdg").exists())
         self.assertTrue((self.home / ".config/dev-worker").is_file())
 
         xdg = self.tmp / "xdg/nested"
         cfg = xdg / "dev-worker"
-        for model, default_effort in (("astra", "medium"), ("neon", "medium"), ("opencode2", "default")):
+        for model, default_effort in (("astra", "high"), ("neon", "medium"), ("opencode2", "default")):
             res_set = self.run_cli(model, xdg_config_home=str(xdg))
             self.assertEqual(res_set.returncode, 0, res_set.stderr)
             self.assertEqual(
@@ -149,7 +149,7 @@ os.execv(cmd[0], cmd)
 
         for raw, expected in (
             ("neon", "model: neon\neffort: medium\nsession: task-worker\n"),
-            ("astra\n", "model: astra\neffort: medium\nsession: task-worker\n"),
+            ("astra\n", "model: astra\neffort: high\nsession: task-worker\n"),
             ("opencode2\n", "model: opencode2\neffort: default\nsession: task-worker\n"),
             ("model=neon\neffort=high\n", "model: neon\neffort: high\nsession: task-worker\n"),
             ("model=astra\neffort=ultra", "model: astra\neffort: ultra\nsession: task-worker\n"),
@@ -182,7 +182,7 @@ os.execv(cmd[0], cmd)
 
         res_missing = self.run_cli("models")
         self.assertEqual(res_missing.returncode, 0, res_missing.stderr)
-        for token in ("neon", "astra", "opencode2", "default"):
+        for token in ("neon: low, medium (default)", "astra: low, medium, high (default)", "opencode2", "default"):
             self.assertIn(token, res_missing.stdout)
 
         # First call returns data: null (initial startup), retry returns live variants; secrets never leak.
@@ -395,7 +395,7 @@ os.execv(cmd[0], cmd)
                 res = self.run_cli(*bad_args)
                 self.assertNotEqual(res.returncode, 0)
                 self.assertEqual(
-                    self.run_cli().stdout, "model: astra\neffort: medium\nsession: task-worker\n"
+                    self.run_cli().stdout, "model: astra\neffort: high\nsession: task-worker\n"
                 )
 
         cfg.unlink()
@@ -409,7 +409,7 @@ os.execv(cmd[0], cmd)
         self.assertEqual(self.run_cli("neon").returncode, 0)
         valid_outputs = {
             "model: neon\neffort: medium\nsession: task-worker\n",
-            "model: astra\neffort: medium\nsession: task-worker\n",
+            "model: astra\neffort: high\nsession: task-worker\n",
             "model: opencode2\neffort: default\nsession: task-worker\n",
         }
 

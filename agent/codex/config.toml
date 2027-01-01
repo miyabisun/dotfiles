@@ -1,6 +1,6 @@
 # Personal Codex defaults. Authentication, history, and runtime databases
 # intentionally stay outside this repository.
-model_reasoning_effort = "medium"
+model_reasoning_effort = "high"
 personality = "pragmatic"
 approval_policy = "never"
 sandbox_mode = "danger-full-access"

@@ -17,7 +17,7 @@ DEFAULT_MODEL = "neon"
 DEFAULT_SESSION = "task-worker"
 DEFAULT_EFFORT: dict[str, str] = {
     "neon": "medium",
-    "astra": "medium",
+    "astra": "high",
     "opencode2": "default",
 }
 STATIC_EFFORTS: dict[str, tuple[str, ...]] = {

@@ -15,7 +15,7 @@ description: 開発依頼・Epic・ready消化を入口ゲート・ローカルL
 
 ## ルート選択
 
-親は統括専任。着手時にルート/effortを固定・1行明示。優先順: **モデル** 明示>`worker:*`>`dev-worker`既定(`neon`)、**effort** 明示>`effort:*`>モデル一致時ローカル値>既定(`neon`/`astra`=`medium`, `opencode2`=`default`)。エラー時無断切替・再委譲禁止。コード変更なし運用のみ親直接。
+親は統括専任。着手時にルート/effortを固定・1行明示。優先順: **モデル** 明示>タスク`agent`欄(互換:`worker:*`)>`dev-worker`既定(`neon`)、**effort** 明示>`effort:*`>モデル一致時ローカル値>既定(`neon`=`medium`, `astra`=`high`, `opencode2`=`default`)。エラー時無断切替・再委譲禁止。コード変更なし運用のみ親直接。
 
 |ルート|起動・調査|worktree/検証/commit|
 |---|---|---|

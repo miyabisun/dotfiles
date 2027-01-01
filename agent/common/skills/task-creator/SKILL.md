@@ -36,6 +36,6 @@ knowledge-guard --mode readonly --ro-dir "$HOME/projects" -- \
 
 ## MCP
 
-- `project`/`tags`(`homeserver`/`game`/`release:*`/`effort:*`/`worker:*`)/`depends_on`設定。
+- `project`/`agent`(`"neon"`|`"astra"`|`"opencode2"`、省略時既定`"neon"`)/`tags`(`homeserver`/`game`/`release:*`/`effort:*`、省略時既定`neon`=`medium`・`astra`=`high`・`opencode2`=`default`)/`depends_on`設定。
 - Epic配下は`epic_get`で既存`draft`再利用＋`epic=<id>`(検収中は先`open`)、案由来は`source_idea=<id>`。同ターンで親[Epic](../epic/SKILL.md)・元[idea](../idea/SKILL.md)から切り出し済削除。
 - 既定`status="draft"`(着工承認済のみ`ready`)。登録のみはID/題名/`status`返却。実装は[deliver](../deliver/SKILL.md)。
