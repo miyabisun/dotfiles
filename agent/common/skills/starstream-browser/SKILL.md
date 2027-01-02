@@ -40,7 +40,7 @@ Starstream Browser が公開する MCP サーバー経由で、Workspace ごと�
 未登録サイト、Bitwarden 許可フォルダ外の資格情報、CAPTCHA、2FA（TOTP/SMS/メール確認）、OAuth 同意画面などの認証壁に遭遇したら、推測入力や回避を試みない。
 
 - **同期・中継サーバー（`starstream-sync`）が設定済みの場合**:
-  1. `browser_request_remote_login`（`workspace_id` / `reason` を指定）を呼び出し、返却された `viewer_url` をそのままユーザーへ提示してブラウザからログイン操作を依頼する。
+  1. `browser_request_remote_login`（`workspace_id` / `reason` を指定）を呼び出し、同じ `starstream-sync` サーバーに接続された手元の Starstream Browser 右上ツールバーのベルアイコン通知を開き、アプリ内でログインを完了するようユーザーへ依頼する（手元の Bitwarden ワンクリック入力と `ログイン完了` までアプリ内で完結）。返却された `viewer_url` は Starstream 以外のブラウザから開く場合の予備 URL としてのみ添える（`Starstream 以外のブラウザから開く場合の予備 URL: <viewer_url>`）。
   2. `browser_wait_remote_login`（`session_id` 指定）で完了を待つか、ユーザーからの完了連絡後に `browser_remote_login_status`（`status: "completed"`）と `browser_snapshot` を確認し、**同一 Workspace セッションに残ったログイン状態のまま**続きの作業を再開する。
   3. 不要になった待機セッションは `browser_cancel_remote_login` で中止できる。
 - **同期・中継サーバー未設定時・Vault 施錠時**:
