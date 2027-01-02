@@ -54,6 +54,7 @@ READONLY_MCP_TOOLS: dict[str, tuple[str, ...]] = {
         "browser_clean_url",
         "browser_vault_status",
         "browser_list_login_candidates",
+        "browser_remote_login_status",
     ),
 }
 

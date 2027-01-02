@@ -359,6 +359,7 @@ url = "http://127.0.0.1:45921/mcp"
                 "browser_clean_url",
                 "browser_vault_status",
                 "browser_list_login_candidates",
+                "browser_remote_login_status",
             ],
         )
         for write_tool in (
@@ -366,6 +367,9 @@ url = "http://127.0.0.1:45921/mcp"
             "browser_click",
             "browser_fill",
             "browser_autofill_login",
+            "browser_request_remote_login",
+            "browser_wait_remote_login",
+            "browser_cancel_remote_login",
             "workspace_select",
             "workspace_create",
         ):
