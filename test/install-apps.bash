@@ -52,6 +52,19 @@ chmod +x "$test_root/pen"
 tar -czf "$fake_bin/pen.tar.gz" -C "$test_root" pen
 sha256sum "$fake_bin/pen.tar.gz" | cut -d' ' -f1 >"$fake_bin/digest"
 
+printf '%s\n' '#!/bin/sh' 'echo "starstream-browser 0.1.21"' >"$test_root/starstream-browser"
+chmod +x "$test_root/starstream-browser"
+tar -czf "$fake_bin/starstream-browser.tar.gz" -C "$test_root" starstream-browser
+sha256sum "$fake_bin/starstream-browser.tar.gz" | cut -d' ' -f1 >"$fake_bin/starstream-digest"
+
+# Fail if isolated runs ever attempt to touch host systemd.
+cat >"$fake_bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+echo "unexpected systemctl invocation in isolated test: $*" >&2
+exit 99
+STUB
+chmod +x "$fake_bin/systemctl"
+
 cat >"$fake_bin/curl" <<'STUB'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -109,6 +122,21 @@ case "$url" in
       *.sha256)
         file="${url%.sha256}"
         printf '%s  %s\n' "$(cat "${0%/*}/digest")" "${file##*/}" >"$output" ;;
+      *) exit 64 ;;
+    esac
+    exit 0 ;;
+  https://github.com/miyabisun/starstream-browser/releases/latest)
+    test "$write_out" = '%{url_effective}'
+    test -n "$follow_redirects"
+    echo 'https://github.com/miyabisun/starstream-browser/releases/tag/v0.1.21'
+    exit 0 ;;
+  https://github.com/miyabisun/starstream-browser/releases/download/v0.1.21/*)
+    case "${url##*/}" in
+      starstream-browser-x86_64-unknown-linux-gnu.tar.gz)
+        cp "${0%/*}/starstream-browser.tar.gz" "$output" ;;
+      *.sha256)
+        file="${url%.sha256}"
+        printf '%s  %s\n' "$(cat "${0%/*}/starstream-digest")" "${file##*/}" >"$output" ;;
       *) exit 64 ;;
     esac
     exit 0 ;;

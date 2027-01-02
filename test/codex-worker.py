@@ -334,6 +334,43 @@ url = "http://homeserver/custom"
         self.assertEqual(run_bad_cfg.returncode, 2)
         self.assertFalse(self.capture.exists())
 
+    def test_allow_mcp_restricts_starstream_to_readonly_tools(self):
+        self.codex_config.write_text('''model = "gpt-6.3-astra"
+
+[mcp_servers.starstream]
+url = "http://127.0.0.1:45921/mcp"
+''')
+        run = self.run_worker("--allow-mcp")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        args = json.loads(self.capture.read_text())["args"]
+        overrides = [args[i + 1] for i, v in enumerate(args[:-1]) if v == "-c"]
+        prefix = "mcp_servers.starstream.enabled_tools="
+        matched = [ov[len(prefix):] for ov in overrides if ov.startswith(prefix)]
+        self.assertEqual(len(matched), 1, overrides)
+        tools = json.loads(matched[0])
+        self.assertEqual(
+            tools,
+            [
+                "workspace_list",
+                "browser_tab_list",
+                "browser_snapshot",
+                "browser_markdown",
+                "browser_screenshot",
+                "browser_clean_url",
+                "browser_vault_status",
+                "browser_list_login_candidates",
+            ],
+        )
+        for write_tool in (
+            "browser_navigate",
+            "browser_click",
+            "browser_fill",
+            "browser_autofill_login",
+            "workspace_select",
+            "workspace_create",
+        ):
+            self.assertNotIn(write_tool, tools)
+
     def test_blocked_status_is_valid_result(self):
         run = self.run_worker(reply=BLOCKED)
         self.assertEqual(run.returncode, 0, run.stderr)

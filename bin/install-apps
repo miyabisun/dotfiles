@@ -215,6 +215,157 @@ install_pen() (
 )
 
 # ---------------------------------------------------------------------------
+# starstream-browser — headless WebKit browser and MCP server (Linux x86_64)
+# ---------------------------------------------------------------------------
+install_starstream_browser() (
+  if (( $# > 1 )) || [[ $# == 1 && $1 != --force ]]; then
+    echo "Usage: $0 --run-step install_starstream_browser [--force]" >&2
+    return 2
+  fi
+
+  case "$(uname -s)-$(uname -m)" in
+    Linux-x86_64) archive=starstream-browser-x86_64-unknown-linux-gnu.tar.gz ;;
+    *)
+      echo "==> Skipping starstream-browser CLI install on $(uname -s)-$(uname -m)"
+      return 0
+      ;;
+  esac
+
+  ensure_systemd_unit() {
+    local binary_updated="$1"
+    local unit_dir="$HOME/.config/systemd/user"
+    local unit_file="$unit_dir/starstream-browser.service"
+    local unit_content
+    unit_content='[Unit]
+Description=Starstream headless WebKit browser and MCP server
+After=network.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/starstream-browser
+Environment=PATH=%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Restart=on-failure
+RestartSec=3
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=default.target'
+
+    if [[ -L $unit_file || ( -e $unit_file && ! -f $unit_file ) ]]; then
+      echo "==> Expected a regular file at $unit_file" >&2
+      return 1
+    fi
+    mkdir -p "$unit_dir"
+    local unit_changed=0
+    if [[ ! -f $unit_file ]] || ! printf '%s\n' "$unit_content" | cmp -s - "$unit_file"; then
+      printf '%s\n' "$unit_content" >"$unit_file"
+      unit_changed=1
+    fi
+
+    if [[ $binary_updated != 1 && $unit_changed != 1 ]]; then
+      return 0
+    fi
+
+    local run_systemd=0
+    if [[ ${STARSTREAM_INSTALL_SYSTEMD:-} == 0 ]]; then
+      run_systemd=0
+    elif [[ ${STARSTREAM_INSTALL_SYSTEMD:-} == 1 ]]; then
+      run_systemd=1
+    elif [[ -S ${XDG_RUNTIME_DIR:-}/systemd/private ]] && command -v systemctl >/dev/null 2>&1; then
+      local current_home real_home
+      current_home="$(cd -- "$HOME" && pwd -P)"
+      real_home="$(python3 -c 'import os, pwd; print(os.path.realpath(pwd.getpwuid(os.getuid()).pw_dir))' 2>/dev/null || true)"
+      if [[ -n $real_home && $current_home == "$real_home" ]]; then
+        run_systemd=1
+      fi
+    fi
+
+    if [[ $run_systemd == 1 ]]; then
+      systemctl --user daemon-reload
+      if [[ $binary_updated == 1 ]] && systemctl --user is-active --quiet starstream-browser.service; then
+        systemctl --user restart starstream-browser.service
+      else
+        systemctl --user enable --now starstream-browser.service
+      fi
+    fi
+  }
+
+  target="$HOME/.local/bin/starstream-browser"
+  if [[ -L $target || ( -e $target && ! -f $target ) ]]; then
+    echo "==> Expected a regular file at $target" >&2
+    return 1
+  fi
+  installed=""
+  if [[ -f $target && ${1:-} != --force ]]; then
+    if ! installed="$("$target" --version 2>/dev/null)" ||
+        [[ ! $installed =~ ^starstream-browser\ [0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+      echo "==> Cannot identify $target. Reinstall with: $0 --run-step install_starstream_browser --force" >&2
+      return 1
+    fi
+  fi
+
+  base="${FORGE_BASE_URL:-https://github.com}"
+  base="${base%/}"
+  repo="${FORGE_OWNER:-miyabisun}/starstream-browser"
+  fetch=(curl --proto '=https' --tlsv1.2 -fsSL)
+  case "$base" in
+    https://github.com|https://github.com/*)
+      url="$("${fetch[@]}" -o /dev/null -w '%{url_effective}' "$base/$repo/releases/latest")"
+      repo_url="${url%/releases/tag/*}"
+      tag="${url#*/releases/tag/}"
+      ;;
+    https://*)
+      token="${FORGE_TOKEN:-${FORGEJO_TOKEN:-}}"
+      if [[ -n $token ]]; then fetch+=(-H "Authorization: token $token"); fi
+      repo_url="$base/$repo"
+      release="$("${fetch[@]}" "$base/api/v1/repos/$repo/releases/latest")"
+      tag="$(python3 -c 'import json, sys; print(json.load(sys.stdin)["tag_name"])' <<<"$release")"
+      ;;
+    *) echo "==> FORGE_BASE_URL must use HTTPS" >&2; return 1 ;;
+  esac
+  if [[ ! $tag =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+    echo "==> Cannot determine latest starstream-browser version" >&2
+    return 1
+  fi
+  if [[ $installed == "starstream-browser ${tag#v}" ]]; then
+    ensure_systemd_unit 0
+    echo "==> starstream-browser $tag already installed"
+    return 0
+  fi
+
+  # Stage on the same filesystem so replacement is a single rename.
+  mkdir -p "${target%/*}"
+  tmpdir="$(mktemp -d "${target%/*}/.starstream-browser.XXXXXXXX")"
+  trap 'rm -r -- "$tmpdir"' EXIT
+  url="$repo_url/releases/download/$tag/$archive"
+  "${fetch[@]}" "$url" -o "$tmpdir/$archive"
+  "${fetch[@]}" "$url.sha256" -o "$tmpdir/$archive.sha256"
+  read -r expected filename extra <"$tmpdir/$archive.sha256" || true
+  if [[ ${filename#\*} != "$archive" || -n $extra || ! $expected =~ ^[[:xdigit:]]{64}$ ||
+        $expected != "$(sha256_digest "$tmpdir/$archive")" ]]; then
+    echo "==> Checksum mismatch for starstream-browser $tag" >&2
+    return 1
+  fi
+
+  case "$(tar -tzf "$tmpdir/$archive")" in
+    starstream-browser|$'starstream-browser\nLICENSE'|$'LICENSE\nstarstream-browser') ;;
+    *) echo "==> Invalid archive contents for starstream-browser $tag" >&2; return 1 ;;
+  esac
+  tar -xzf "$tmpdir/$archive" -C "$tmpdir" starstream-browser
+  if [[ ! -f $tmpdir/starstream-browser || -L $tmpdir/starstream-browser ]] ||
+      ! version="$("$tmpdir/starstream-browser" --version)" ||
+      [[ $version != "starstream-browser ${tag#v}" ]]; then
+    echo "==> Invalid starstream-browser binary for $tag" >&2
+    return 1
+  fi
+  chmod 755 "$tmpdir/starstream-browser"
+  mv -f "$tmpdir/starstream-browser" "$target"
+  ensure_systemd_unit 1
+  echo "==> starstream-browser $tag installed"
+)
+
+# ---------------------------------------------------------------------------
 # git-delta — syntax-highlighting pager for git diff/log/show
 # ---------------------------------------------------------------------------
 install_delta() {
@@ -473,6 +624,7 @@ install_chrome_devtools() {
 if [ "${1:-}" = "--run-step" ]; then
   case "$2" in
     install_pen) install_pen "${@:3}" ;;
+    install_starstream_browser) install_starstream_browser "${@:3}" ;;
     *) "$2" ;;
   esac
   exit 0
@@ -481,7 +633,7 @@ fi
 # Run each step in a child process so a single failure does not abort remaining
 # steps while preserving fail-fast `set -e` semantics inside each step.
 failed=""
-for step in install_agent_clis install_pen install_delta \
+for step in install_agent_clis install_pen install_starstream_browser install_delta \
   install_age install_sops install_obscura install_chrome_devtools; do
   if ! bash "$0" --run-step "$step"; then
     failed="$failed $step"
