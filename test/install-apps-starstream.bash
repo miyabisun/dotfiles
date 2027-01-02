@@ -116,6 +116,12 @@ run_starstream() {
 target="$fake_home/.local/bin/starstream-browser"
 unit_file="$fake_home/.config/systemd/user/starstream-browser.service"
 
+# 0. Ambient FORGE_BASE_URL for private forge tools must not override GitHub release lookup for starstream-browser
+FORGE_BASE_URL=https://private-forge.invalid FORGE_OWNER=wrong-owner run_starstream >"$test_root/install-0.out"
+test -x "$target"
+rm -f "$target" "$unit_file"
+: >"$log"
+
 # 1. Fresh install on Linux x86_64 with isolated HOME guard (must not call systemctl without opt-in)
 run_starstream >"$test_root/install-1.out"
 test -x "$target"
